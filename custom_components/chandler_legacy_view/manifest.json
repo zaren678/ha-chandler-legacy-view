@@ -1,15 +1,18 @@
 {
   "domain": "chandler_legacy_view",
   "name": "Chandler Legacy View",
-  "version": "0.1.17",
+  "codeowners": [
+    "@zareh687",
+    "@iluvdata"
+  ],
   "config_flow": true,
-  "documentation": "https://github.com/sharwell/ha-chandler-legacy-view",
-  "issue_tracker": "https://github.com/sharwell/ha-chandler-legacy-view/issues",
-  "requirements": [],
-  "dependencies": ["bluetooth"],
-  "codeowners": ["@sharwell"],
-  "iot_class": "local_push",
+  "dependencies": [
+    "bluetooth"
+  ],
+  "documentation": "https://github.com/zareh687/ha-chandler-legacy-view",
   "integration_type": "hub",
-  "icon": "custom_components/chandler_legacy_view/icon.png",
-  "loggers": ["custom_components.chandler_legacy_view"]
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/zareh687/ha-chandler-legacy-view/issues",
+  "requirements": [],
+  "version": "0.1.18"
 }
