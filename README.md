@@ -112,8 +112,10 @@ lookups and parent-device links by registry ID.
 1. Copy the `custom_components/chandler_legacy_view` directory into your Home
    Assistant `custom_components` folder.
 2. Restart Home Assistant to load the new integration.
-3. In Home Assistant, navigate to **Settings → Devices & Services → Add
-   Integration** and search for "Chandler Legacy View".
+3. In Home Assistant, navigate to **Settings → Devices & Services**. When a
+   connectable Bluetooth adapter or proxy has heard a Chandler valve, the
+   integration appears under **Discovered**; select **Add** there. Otherwise,
+   select **Add Integration** and search for "Chandler Legacy View".
 4. Complete the configuration flow to enable Bluetooth-based discovery of
    Chandler valves. The integration uses the factory default valve passcode
    (`1234`) automatically; per-valve overrides can be configured later from the

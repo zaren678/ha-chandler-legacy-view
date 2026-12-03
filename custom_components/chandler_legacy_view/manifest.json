@@ -1,6 +1,38 @@
 {
   "domain": "chandler_legacy_view",
   "name": "Chandler Legacy View",
+  "bluetooth": [
+    {
+      "local_name": "CS_*"
+    },
+    {
+      "local_name": "Cs_*"
+    },
+    {
+      "local_name": "cS_*"
+    },
+    {
+      "local_name": "cs_*"
+    },
+    {
+      "local_name": "C2_*"
+    },
+    {
+      "local_name": "c2_*"
+    },
+    {
+      "local_name": "CL_*"
+    },
+    {
+      "local_name": "Cl_*"
+    },
+    {
+      "local_name": "cL_*"
+    },
+    {
+      "local_name": "cl_*"
+    }
+  ],
   "categories": [
     "water.water_treatment"
   ],

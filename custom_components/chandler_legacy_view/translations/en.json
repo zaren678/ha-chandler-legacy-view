@@ -29,18 +29,21 @@
     "step": {
       "user": {
         "title": "Chandler Legacy View",
-        "description": "Set up discovery of Chandler Legacy water system valves.",
-        "data": {
-          "default_passcode": "Default valve passcode"
-        }
+        "description": "Set up discovery of Chandler Legacy water system valves."
+      },
+      "bluetooth_confirm": {
+        "title": "Chandler Legacy View",
+        "description": "Home Assistant found {name}. Set up Chandler Legacy View to monitor it and any other Chandler valves in Bluetooth range?"
       }
     },
     "error": {
       "invalid_passcode": "Passcode must be exactly four digits."
     },
     "abort": {
-      "single_instance_allowed": "Only one Chandler Legacy View configuration is permitted."
-    }
+      "already_configured": "Chandler Legacy View is already set up; it monitors every Chandler valve in range.",
+      "already_in_progress": "Chandler Legacy View setup is already in progress."
+    },
+    "flow_title": "{name}"
   },
   "options": {
     "step": {
@@ -62,8 +65,18 @@
           "remove_override": "Remove override"
         },
         "data_description": {
+          "on_demand_poll_interval": "How often each valve is connected to and read when it has no persistent connection.",
+          "persistent_poll_interval": "How often a valve with a persistent connection is read over that connection.",
           "watchdog_timeout_minutes": "How long a valve can go without a successful reading before the integration retries three times and then turns on its Recovery required sensor (20–1440).",
-          "clock_sync_interval_hours": "How often EVB019 valves are refreshed and their clock is set to Home Assistant's local time if it is more than five minutes off (1–168)."
+          "clock_sync_interval_hours": "How often EVB019 valves are refreshed and their clock is set to Home Assistant's local time if it is more than five minutes off (1–168).",
+          "default_passcode": "Four-digit passcode used for every valve without an override. The integration starts with 1234.",
+          "device_address": "Choose a valve to change its passcode or interval overrides. Valves seen this session are listed with their names.",
+          "device_passcode": "Four-digit passcode for the selected valve only. Leave blank to keep the current override.",
+          "device_persistent_interval": "Persistent interval for the selected valve only. Leave blank to keep the current override.",
+          "inherit_persistent_interval": "Clear the selected valve's persistent interval override so it follows the default above.",
+          "device_on_demand_interval": "On-demand interval for the selected valve only. Leave blank to keep the current override.",
+          "inherit_on_demand_interval": "Clear the selected valve's on-demand interval override so it follows the default above.",
+          "remove_override": "Clear the selected valve's passcode override so it uses the default passcode."
         }
       }
     },

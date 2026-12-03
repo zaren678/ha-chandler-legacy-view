@@ -7,9 +7,9 @@ import re
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.config_entries import ConfigEntry, ConfigFlowResult
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.selector import (
     BooleanSelector,
     NumberSelector,
@@ -89,14 +89,53 @@ class ChandlerLegacyViewConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    _discovered_name: str | None = None
+
     async def async_step_user(
         self, user_input: dict[str, object] | None = None
-    ) -> FlowResult:
-        """Handle the initial step initiated by the user."""
+    ) -> ConfigFlowResult:
+        """Create the entry; manifest single_config_entry prevents a second one.
 
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
+        Valves are found at runtime, so there is nothing to ask or test here.
+        Sharing the discovery unique ID lets Home Assistant replace an entry
+        left by ignoring a discovery offer instead of keeping both.
+        """
 
+        await self.async_set_unique_id(DOMAIN, raise_on_progress=False)
+        self._abort_if_unique_id_configured()
+        return self._async_create_hub_entry()
+
+    async def async_step_bluetooth(
+        self, discovery_info: BluetoothServiceInfoBleak
+    ) -> ConfigFlowResult:
+        """Offer setup when Home Assistant first sees a Chandler valve.
+
+        One entry tracks every valve, so all discoveries share one unique ID:
+        a second valve does not start a second flow, and ignoring the offer
+        silences the rest.
+        """
+
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        self._discovered_name = friendly_name_from_advertised_name(discovery_info.name)
+        self.context["title_placeholders"] = {"name": self._discovered_name}
+        return await self.async_step_bluetooth_confirm()
+
+    async def async_step_bluetooth_confirm(
+        self, user_input: dict[str, object] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm setup of the discovered valve."""
+
+        if user_input is not None:
+            return self._async_create_hub_entry()
+        self._set_confirm_only()
+        return self.async_show_form(
+            step_id="bluetooth_confirm",
+            description_placeholders={"name": self._discovered_name or "Chandler valve"},
+        )
+
+    @callback
+    def _async_create_hub_entry(self) -> ConfigFlowResult:
         return self.async_create_entry(
             title="Chandler Legacy View",
             data={CONF_DEFAULT_PASSCODE: DEFAULT_VALVE_PASSCODE},
@@ -109,31 +148,26 @@ class ChandlerLegacyViewConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ChandlerLegacyViewOptionsFlowHandler:
         """Create the options flow handler for Chandler Legacy View."""
 
-        return ChandlerLegacyViewOptionsFlowHandler(config_entry)
+        return ChandlerLegacyViewOptionsFlowHandler()
 
 
 class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
     """Edit entry defaults and per-valve passcodes and monitoring intervals."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        """Initialize the options flow handler."""
-
-        self._config_entry = config_entry
-
     async def async_step_init(
         self, user_input: dict[str, object] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Handle the default options step."""
 
         errors: dict[str, str] = {}
         hass = self.hass
         existing_overrides = dict(
-            self._config_entry.options.get(CONF_DEVICE_PASSCODES, {})
+            self.config_entry.options.get(CONF_DEVICE_PASSCODES, {})
         )
         updated_overrides = dict(existing_overrides)
         overrides_changed = False
 
-        runtime = getattr(self._config_entry, "runtime_data", None)
+        runtime = getattr(self.config_entry, "runtime_data", None)
         discovery_manager = runtime.discovery_manager if runtime is not None else None
 
         device_options: list[dict[str, str]] = []
@@ -150,7 +184,7 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
                 )
                 seen_addresses.add(address)
 
-        saved_valves = self._config_entry.options.get(VALVE_PREFERENCES, {})
+        saved_valves = self.config_entry.options.get(VALVE_PREFERENCES, {})
         if not isinstance(saved_valves, dict):
             saved_valves = {}
         for address in sorted(set(existing_overrides) | set(saved_valves)):
@@ -159,7 +193,7 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
             device_options.append({"value": address, "label": address})
 
         if user_input is not None:
-            updated_options = dict(self._config_entry.options)
+            updated_options = dict(self.config_entry.options)
             if CONF_WATCHDOG_TIMEOUT_MINUTES in user_input:
                 updated_options[CONF_WATCHDOG_TIMEOUT_MINUTES] = normalize_watchdog_timeout_minutes(
                     user_input[CONF_WATCHDOG_TIMEOUT_MINUTES]
@@ -249,8 +283,8 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
             if not errors:
                 if default_passcode_input is not None:
                     hass.config_entries.async_update_entry(
-                        self._config_entry,
-                        data={**self._config_entry.data, CONF_DEFAULT_PASSCODE: default_passcode_input},
+                        self.config_entry,
+                        data={**self.config_entry.data, CONF_DEFAULT_PASSCODE: default_passcode_input},
                     )
                 if overrides_changed:
                     if updated_overrides:
@@ -262,10 +296,10 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
                 return self.async_create_entry(title="", data=updated_options)
 
         schema_dict: dict[vol.Marker, object] = {
-            vol.Optional(ON_DEMAND_INTERVAL, default=default_on_demand_interval(self._config_entry.options)): NumberSelector(
+            vol.Optional(ON_DEMAND_INTERVAL, default=default_on_demand_interval(self.config_entry.options)): NumberSelector(
                 NumberSelectorConfig(min=1, max=1440, step=1, unit_of_measurement="min", mode=NumberSelectorMode.BOX)
             ),
-            vol.Optional(PERSISTENT_INTERVAL, default=default_interval(self._config_entry.options)): NumberSelector(
+            vol.Optional(PERSISTENT_INTERVAL, default=default_interval(self.config_entry.options)): NumberSelector(
                 NumberSelectorConfig(
                     min=MIN_PERSISTENT_POLL_INTERVAL_SECONDS,
                     max=MAX_PERSISTENT_POLL_INTERVAL_SECONDS,
@@ -275,7 +309,7 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Optional(
                 CONF_WATCHDOG_TIMEOUT_MINUTES,
                 default=normalize_watchdog_timeout_minutes(
-                    self._config_entry.options.get(CONF_WATCHDOG_TIMEOUT_MINUTES)
+                    self.config_entry.options.get(CONF_WATCHDOG_TIMEOUT_MINUTES)
                 ),
             ): NumberSelector(
                 NumberSelectorConfig(
@@ -286,7 +320,7 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Optional(
                 CONF_CLOCK_SYNC_INTERVAL_HOURS,
                 default=normalize_clock_sync_interval_hours(
-                    self._config_entry.options.get(CONF_CLOCK_SYNC_INTERVAL_HOURS)
+                    self.config_entry.options.get(CONF_CLOCK_SYNC_INTERVAL_HOURS)
                 ),
             ): NumberSelector(
                 NumberSelectorConfig(
@@ -296,7 +330,7 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
             ),
             vol.Optional(
                 CONF_DEFAULT_PASSCODE,
-                default=self._config_entry.data.get(
+                default=self.config_entry.data.get(
                     CONF_DEFAULT_PASSCODE, DEFAULT_VALVE_PASSCODE
                 ),
             ): PASSCODE_SELECTOR,
@@ -333,12 +367,12 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
             description_placeholders={"persistent_overrides": "; ".join(
                 f"{address}: {values[PERSISTENT_INTERVAL]} s"
                 for address in sorted(saved_valves)
-                for values in [valve_preferences(self._config_entry.options, address)]
+                for values in [valve_preferences(self.config_entry.options, address)]
                 if PERSISTENT_INTERVAL in values
             ) or "None", "on_demand_overrides": "; ".join(
                 f"{address}: {values[ON_DEMAND_INTERVAL]} min"
                 for address in sorted(saved_valves)
-                for values in [valve_preferences(self._config_entry.options, address)]
+                for values in [valve_preferences(self.config_entry.options, address)]
                 if ON_DEMAND_INTERVAL in values
             ) or "None"},
         )
