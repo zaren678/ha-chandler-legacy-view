@@ -1,9 +1,13 @@
-"""Dashboard watchdog recovery for Chandler valves.
+"""Dashboard watchdog recovery and clock maintenance for Chandler valves.
 
 When no validated Dashboard reading arrives for the configured timeout, the
 watchdog tries a few ordinary refreshes. If they all fail, it turns on the
 valve's Recovery Required sensor so an automation can restart a Bluetooth
 proxy or power-cycle the valve. The next validated reading clears it.
+
+On a configurable interval, EVB019 valves are also refreshed and their clock
+is set to Home Assistant's local time when it has drifted by more than five
+minutes, so regeneration starts at the expected time.
 """
 
 from __future__ import annotations
@@ -21,7 +25,8 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .connection import ValveConnection, ValveConnectionManager
-from .const import CONF_WATCHDOG_TIMEOUT_MINUTES
+from .connection_entity import is_confirmed_evb019
+from .const import CONF_CLOCK_SYNC_INTERVAL_HOURS, CONF_WATCHDOG_TIMEOUT_MINUTES
 from .freshness import RECOVERY_ALLOWANCE
 from .models import ValveDashboardData
 
@@ -33,6 +38,11 @@ MIN_WATCHDOG_TIMEOUT_MINUTES = 20
 MAX_WATCHDOG_TIMEOUT_MINUTES = 1440
 RECOVERY_REFRESH_ATTEMPTS = 3
 RECOVERY_REFRESH_RETRY_DELAY_SECONDS = 30
+
+DEFAULT_CLOCK_SYNC_INTERVAL_HOURS = 6
+MIN_CLOCK_SYNC_INTERVAL_HOURS = 1
+MAX_CLOCK_SYNC_INTERVAL_HOURS = 168
+CLOCK_DRIFT_LIMIT_MINUTES = 5
 
 
 def normalize_watchdog_timeout_minutes(value: object) -> int:
@@ -47,6 +57,38 @@ def normalize_watchdog_timeout_minutes(value: object) -> int:
 def watchdog_timeout_duration(value: object) -> timedelta:
     """Return the normalized watchdog timeout as a duration."""
     return timedelta(minutes=normalize_watchdog_timeout_minutes(value))
+
+
+def normalize_clock_sync_interval_hours(value: object) -> int:
+    """Return a supported clock-maintenance interval in whole hours."""
+    try:
+        interval = int(value)
+    except (TypeError, ValueError, OverflowError):
+        interval = DEFAULT_CLOCK_SYNC_INTERVAL_HOURS
+    return max(MIN_CLOCK_SYNC_INTERVAL_HOURS, min(interval, MAX_CLOCK_SYNC_INTERVAL_HOURS))
+
+
+def clock_sync_interval_duration(value: object) -> timedelta:
+    """Return the normalized clock-maintenance interval as a duration."""
+    return timedelta(hours=normalize_clock_sync_interval_hours(value))
+
+
+def valve_clock_minutes(hour: int, minute: int, is_pm: bool) -> int | None:
+    """Convert a valve clock reading to minutes after midnight."""
+    if not 0 <= hour < 24 or not 0 <= minute < 60:
+        return None
+    if hour > 12:
+        return hour * 60 + minute
+    return ((hour % 12) + (12 if is_pm else 0)) * 60 + minute
+
+
+def clock_drift_minutes(hour: int, minute: int, is_pm: bool, local_now: datetime) -> int | None:
+    """Return the shortest absolute difference to local time, across midnight."""
+    valve_minutes = valve_clock_minutes(hour, minute, is_pm)
+    if valve_minutes is None:
+        return None
+    local_minutes = local_now.hour * 60 + local_now.minute
+    return abs(((valve_minutes - local_minutes + 720) % 1440) - 720)
 
 
 def dashboard_is_stale(
@@ -93,6 +135,7 @@ class ValveMaintenanceState:
     monitoring_started: datetime
     recovery_required: bool = False
     recovery_since: datetime | None = None
+    last_clock_sync: datetime | None = None
     listeners: list[Callable[[], None]] = field(default_factory=list)
 
 
@@ -111,30 +154,64 @@ class ValveMaintenance:
         self._connections = connections
         self._states: dict[str, ValveMaintenanceState] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._clock_tasks: dict[str, asyncio.Task[None]] = {}
+        self._clock_interval: timedelta | None = None
+        self._cancel_clock_interval: CALLBACK_TYPE | None = None
         self._unsubscribers: list[CALLBACK_TYPE] = []
         self._unloaded = False
 
     @callback
     def async_setup(self) -> None:
-        """Start the periodic watchdog."""
+        """Start the periodic watchdog and clock maintenance."""
         self._unsubscribers.append(
             async_track_time_interval(
                 self._hass, self._handle_watchdog_interval, WATCHDOG_CHECK_INTERVAL
             )
         )
+        self._reschedule_clock_interval()
+        self._unsubscribers.append(self._entry.add_update_listener(self._async_options_updated))
+
+    @property
+    def clock_sync_interval(self) -> timedelta:
+        """Return the configured interval between clock checks."""
+        return clock_sync_interval_duration(self._entry.options.get(CONF_CLOCK_SYNC_INTERVAL_HOURS))
+
+    @callback
+    def _reschedule_clock_interval(self) -> None:
+        interval = self.clock_sync_interval
+        if self._cancel_clock_interval is not None:
+            if interval == self._clock_interval:
+                return
+            self._cancel_clock_interval()
+        self._clock_interval = interval
+        self._cancel_clock_interval = async_track_time_interval(
+            self._hass, self._handle_clock_interval, interval
+        )
+
+    async def _async_options_updated(self, _hass: HomeAssistant, _entry: ConfigEntry) -> None:
+        """Apply a new clock interval without reloading the entry."""
+        if not self._unloaded:
+            self._reschedule_clock_interval()
 
     async def async_unload(self) -> None:
         """Stop checks and drop listeners."""
         self._unloaded = True
         while self._unsubscribers:
             self._unsubscribers.pop()()
-        tasks = [task for task in self._tasks.values() if not task.done()]
+        if self._cancel_clock_interval is not None:
+            self._cancel_clock_interval()
+            self._cancel_clock_interval = None
+        tasks = [
+            task for task in (*self._tasks.values(), *self._clock_tasks.values())
+            if not task.done()
+        ]
         for task in tasks:
             task.cancel()
         for task in tasks:
             with suppress(asyncio.CancelledError):
                 await task
         self._tasks.clear()
+        self._clock_tasks.clear()
 
     @property
     def watchdog_timeout(self) -> timedelta:
@@ -267,4 +344,60 @@ class ValveMaintenance:
         )
         state.recovery_required = True
         state.recovery_since = dt_util.utcnow()
+        self._notify(state)
+
+    @callback
+    def _handle_clock_interval(self, _now: datetime) -> None:
+        if self._entry.pref_disable_polling:
+            return
+        for connection in list(self._connections.get_connections()):
+            if not is_confirmed_evb019(connection):
+                continue
+            task = self._clock_tasks.get(connection.address)
+            if self._unloaded or (task is not None and not task.done()):
+                continue
+            self._clock_tasks[connection.address] = self._entry.async_create_background_task(
+                self._hass,
+                self.async_check_clock(connection),
+                f"chandler_legacy_view clock {connection.address}",
+            )
+
+    async def async_check_clock(self, connection: ValveConnection) -> None:
+        """Refresh, then set the valve clock if it drifted past the limit."""
+        state = self.state(connection)
+        if (
+            self._unloaded or state.recovery_required or not connection.available
+            or cycle_is_active(connection.dashboard_data)
+        ):
+            return
+        try:
+            await connection.async_refresh()
+        except Exception as err:  # noqa: BLE001 - try again on the next interval
+            _LOGGER.debug("Unable to refresh valve %s for clock maintenance: %s",
+                          connection.address, err)
+            return
+        dashboard = connection.dashboard_data
+        if dashboard is None or cycle_is_active(dashboard):
+            return
+        if dashboard.time_hour is None or dashboard.time_minute is None or dashboard.is_pm is None:
+            return
+        drift = clock_drift_minutes(
+            dashboard.time_hour, dashboard.time_minute, dashboard.is_pm, dt_util.now()
+        )
+        if drift is None or drift <= CLOCK_DRIFT_LIMIT_MINUTES:
+            return
+        _LOGGER.info(
+            "Valve %s clock differs from Home Assistant by %s minutes; synchronizing",
+            connection.address, drift,
+        )
+        try:
+            await self.async_sync_clock(connection)
+        except Exception as err:  # noqa: BLE001 - try again on the next interval
+            _LOGGER.warning("Unable to synchronize valve %s clock: %s", connection.address, err)
+
+    async def async_sync_clock(self, connection: ValveConnection) -> None:
+        """Set the valve clock now and record the time of the successful write."""
+        await connection.async_set_clock()
+        state = self.state(connection)
+        state.last_clock_sync = dt_util.utcnow()
         self._notify(state)

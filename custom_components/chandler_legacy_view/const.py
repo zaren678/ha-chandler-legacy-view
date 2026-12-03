@@ -14,6 +14,7 @@ CONF_DEVICE_PASSCODE: Final = "device_passcode"
 CONF_DEVICE_PASSCODES: Final = "device_passcodes"
 CONF_REMOVE_OVERRIDE: Final = "remove_override"
 CONF_WATCHDOG_TIMEOUT_MINUTES: Final = "watchdog_timeout_minutes"
+CONF_CLOCK_SYNC_INTERVAL_HOURS: Final = "clock_sync_interval_hours"
 
 DEFAULT_VALVE_PASSCODE: Final = "1234"
 

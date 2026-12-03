@@ -43,6 +43,7 @@ from .const import (
     PERSISTENT_EXCHANGE_TIMEOUT_SECONDS,
 )
 from .ble_operations import OwnedBluetoothOperations
+from .clock import create_set_time_payload
 from .cycle import (
     CYCLE_READING, EVB034_MOVING, EVB034_WAITING_IN_BRINE_SOAK, CycleAction,
     cycle_program, evb019_cycle, evb034_moving, supports_soak,
@@ -695,6 +696,53 @@ class ValveConnection:
         ):
             return False
         return cycle.active is False and cycle.soaking is not True and cycle.step in ("service", "standby")
+
+    async def async_set_clock(self) -> datetime:
+        """Set an EVB019 valve's clock to Home Assistant's local time.
+
+        Send the app's Set Time command on a fresh authenticated session, then
+        read the Dashboard back so Time of day shows the result. Return the
+        local time that was written. Unavailable valves, lockout, EVB034, and
+        unconfirmed exchanges raise HomeAssistantError.
+        """
+        if self._evb034_client is not None or (
+            self._advertisement is not None and self._advertisement.model == "Evb034"
+        ):
+            raise HomeAssistantError("Clock synchronization is only available for EVB019 valves")
+        task = asyncio.create_task(self._async_set_clock())
+        self._setting_tasks.add(task)
+        try:
+            return await task
+        finally:
+            self._setting_tasks.discard(task)
+            self._schedule_next_poll()
+            if self._persistent_connection_enabled and not self._setting_tasks:
+                self.schedule_poll()
+
+    async def _async_set_clock(self) -> datetime:
+        written: list[datetime] = []
+        async with self._async_control_session():
+            if not await self._async_poll_locked(
+                control=lambda client: self._async_write_clock(client, written)
+            ):
+                raise HomeAssistantError("Valve did not return authenticated data for the clock update")
+            self._raise_if_cleanup_pending()
+        return written[0]
+
+    async def _async_write_clock(self, client: BaseBleakClient, written: list[datetime]) -> None:
+        if client is self._evb034_client or not self._has_dashboard_access():
+            raise HomeAssistantError("Valve has not confirmed access to set its clock")
+        local_now = dt_util.now()
+        if not await self._async_send_payload(
+            client, create_set_time_payload(local_now), command_name="set time"
+        ):
+            raise HomeAssistantError("The valve clock update could not be sent")
+        written.append(local_now)
+        _LOGGER.info(
+            "Set valve %s clock to %s", self._address, local_now.isoformat(timespec="seconds")
+        )
+        # The write is done; a failed readback only delays the new Time of day.
+        await self._async_request_dashboard(client)
 
     async def async_cycle_action(self, action: CycleAction) -> None:
         """Send one button intent on a fresh authenticated session.

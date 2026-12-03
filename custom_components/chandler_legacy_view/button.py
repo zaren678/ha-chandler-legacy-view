@@ -6,9 +6,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .connection import ValveConnection
-from .connection_entity import ValveConnectionEntity, async_add_connection_entities
+from .connection_entity import (
+    ValveConnectionEntity,
+    async_add_connection_entities,
+    is_confirmed_evb019,
+)
+from .const import DATA_MAINTENANCE, DOMAIN
 from .cycle import CycleAction, supports_soak
 from .cycle_entity import ValveCycleEntity, async_add_cycle_entities
+from .maintenance import ValveMaintenance
 from .models import ValveAdvertisement
 
 
@@ -63,6 +69,34 @@ class ValveRefreshButton(ValveConnectionEntity, ButtonEntity):
         await self._connection.async_refresh()
 
 
+class ValveSyncTimeButton(ValveConnectionEntity, ButtonEntity):
+    """Set an EVB019 valve's clock to Home Assistant's local time."""
+
+    def __init__(
+        self, advertisement: ValveAdvertisement, connection: ValveConnection,
+        maintenance: ValveMaintenance,
+    ) -> None:
+        """Keep the fork's unique ID so existing automations still resolve."""
+        super().__init__(advertisement, connection, "sync_time", "Sync time")
+        self._maintenance = maintenance
+
+    @property
+    def supported(self) -> bool:
+        return is_confirmed_evb019(self._connection)
+
+    @property
+    def available(self) -> bool:
+        return super().available and not self._connection.authentication_lockout
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._connection.add_authentication_listener(self._publish))
+
+    async def async_press(self) -> None:
+        """Write the clock, propagating unavailable, lockout, and write errors."""
+        await self._maintenance.async_sync_clock(self._connection)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
@@ -76,4 +110,11 @@ async def async_setup_entry(
     async_add_connection_entities(
         hass, entry, async_add_entities,
         lambda advertisement, connection: [ValveRefreshButton(advertisement, connection)],
+    )
+    maintenance: ValveMaintenance = hass.data[DOMAIN][entry.entry_id][DATA_MAINTENANCE]
+    async_add_connection_entities(
+        hass, entry, async_add_entities,
+        lambda advertisement, connection: [
+            ValveSyncTimeButton(advertisement, connection, maintenance)
+        ],
     )

@@ -60,7 +60,7 @@ async def test_all_platforms_publish_loss_and_recovery(hass, runtime_factory, bl
         # required must be able to turn on while the valve is unreachable.
         def stays_available(record):
             return record.domain == "number" or record.unique_id.endswith(
-                ("_recovery_required", "_last_successful_update")
+                ("_recovery_required", "_last_successful_update", "_last_clock_sync")
             )
         assert all(hass.states.get(record.entity_id).state == "unavailable" for record in softener if not stays_available(record))
         assert all(hass.states.get(record.entity_id).state != "unavailable" for record in softener if stays_available(record))

@@ -29,13 +29,19 @@ from .const import (
     DATA_CONNECTION_MANAGER,
     DATA_DISCOVERY_DEVICE_ID,
     DATA_DISCOVERY_MANAGER,
+    DATA_MAINTENANCE,
     DOMAIN,
 )
 from .connection import ValveConnection, ValveConnectionManager
-from .connection_entity import ValveConnectionEntity, async_add_connection_entities
+from .connection_entity import (
+    ValveConnectionEntity,
+    async_add_connection_entities,
+    is_confirmed_evb019,
+)
 from .cycle_entity import ValveCurrentCycleSensor, ValveCycleTimeSensor, async_add_cycle_entities
 from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import ChandlerValveEntity
+from .maintenance import ValveMaintenance
 from .models import ValveAdvertisement, ValveCapabilities, ValveDashboardData
 
 _LOGGER = logging.getLogger(__name__)
@@ -471,6 +477,41 @@ class ValveLastSuccessfulUpdateSensor(ValveConnectionEntity, SensorEntity):
         self.async_on_remove(self._connection.add_dashboard_listener(self._publish))
 
 
+class ValveLastClockSyncSensor(ValveConnectionEntity, SensorEntity):
+    """Record when the integration last set an EVB019 valve's clock.
+
+    The time is kept in memory, as in the fork: it is unknown after a restart
+    until the next manual or automatic synchronization.
+    """
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, advertisement: ValveAdvertisement, connection: ValveConnection,
+        maintenance: ValveMaintenance,
+    ) -> None:
+        """Keep the fork's unique ID so existing history continues."""
+        super().__init__(advertisement, connection, "last_clock_sync", "Last clock sync")
+        self._maintenance = maintenance
+
+    @property
+    def supported(self) -> bool:
+        return is_confirmed_evb019(self._connection)
+
+    @property
+    def available(self) -> bool:
+        return self.supported
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self._maintenance.state(self._connection).last_clock_sync
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._maintenance.add_listener(self._connection, self._publish))
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -485,6 +526,11 @@ async def async_setup_entry(
     async_add_connection_entities(
         hass, entry, async_add_entities,
         lambda adv, conn: [ValveLastSuccessfulUpdateSensor(adv, conn)],
+    )
+    maintenance: ValveMaintenance = hass.data[DOMAIN][entry.entry_id][DATA_MAINTENANCE]
+    async_add_connection_entities(
+        hass, entry, async_add_entities,
+        lambda adv, conn: [ValveLastClockSyncSensor(adv, conn, maintenance)],
     )
     entry_data = hass.data[DOMAIN][entry.entry_id]
     discovery_manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]

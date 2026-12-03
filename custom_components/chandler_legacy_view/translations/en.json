@@ -58,10 +58,12 @@
           "device_on_demand_interval": "Override on-demand interval (minutes)",
           "inherit_on_demand_interval": "Use integration default for on-demand interval",
           "watchdog_timeout_minutes": "Recovery timeout (minutes)",
+          "clock_sync_interval_hours": "Clock check interval (hours)",
           "remove_override": "Remove override"
         },
         "data_description": {
-          "watchdog_timeout_minutes": "How long a valve can go without a successful reading before the integration retries three times and then turns on its Recovery required sensor (20–1440)."
+          "watchdog_timeout_minutes": "How long a valve can go without a successful reading before the integration retries three times and then turns on its Recovery required sensor (20–1440).",
+          "clock_sync_interval_hours": "How often EVB019 valves are refreshed and their clock is set to Home Assistant's local time if it is more than five minutes off (1–168)."
         }
       }
     },

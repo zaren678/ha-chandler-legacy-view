@@ -104,6 +104,7 @@ class Valve:
         self.report_display_off = True
         self.display_writes = []
         self.cycle_writes = []
+        self.clock_writes = []
         self.cycle_replies = deque()
         self.status_bits = 0
         self.legacy_service_discovery = False
@@ -250,6 +251,13 @@ class Client:
             reply = await self.write_cycle_action(payload[13:15])
             if reply is not None:
                 self.valve.dashboards.appendleft(reply)
+            return
+        elif (len(payload) == 20 and payload[:13] == b"u" * 13 and payload[13] == 0x54
+              and 1 <= payload[14] <= 12 and payload[15] < 60 and payload[16] in (0, 1)
+              and payload[17] < 60 and payload[18:] == b"u" * 2):
+            # Set Time: hour 1-12, minute, PM flag, second.
+            assert self.dashboard_access, "Set Time requires an authenticated peer"
+            self.valve.clock_writes.append(tuple(payload[14:18]))
             return
         elif payload == b"r" * 20:
             operation, replies = "reset", []
