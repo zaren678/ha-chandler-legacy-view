@@ -228,6 +228,11 @@ class ValveMaintenance:
         return max(self.watchdog_timeout, polling)
 
     @callback
+    def existing_state(self, address: str) -> ValveMaintenanceState | None:
+        """Return the valve's state without starting monitoring, or None if unmonitored."""
+        return self._states.get(address)
+
+    @callback
     def state(self, connection: ValveConnection) -> ValveMaintenanceState:
         """Return the valve's state, starting its grace period on first use."""
         address = connection.address

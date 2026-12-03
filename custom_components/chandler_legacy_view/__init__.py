@@ -112,6 +112,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChandlerConfigEntry) -> 
     return True
 
 
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ChandlerConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Allow deleting a valve device only if this entry has not heard it since setup.
+
+    Home Assistant calls this when a user deletes a device. A valve heard
+    since setup still has a connection and live entities in this entry, so
+    deleting it would leave them without registry entries; a valve that was
+    replaced or moved out of range can be removed after a restart. The
+    Bluetooth discovery service device always stays.
+    """
+
+    runtime = entry.runtime_data
+    for domain, identifier in device_entry.identifiers:
+        if domain != DOMAIN:
+            continue
+        if identifier == DISCOVERY_VIA_DEVICE_ID:
+            return False
+        if (
+            runtime.connection_manager.get_connection(identifier) is not None
+            or identifier in runtime.discovery_manager.devices
+        ):
+            return False
+    return True
+
+
 def get_configured_passcode(entry: ConfigEntry, address: str | None = None) -> str | None:
     """Return the valve override, entry default, or factory passcode ``1234``.
 

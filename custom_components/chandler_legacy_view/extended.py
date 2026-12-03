@@ -92,6 +92,10 @@ class ValveExtendedData:
                 await task
         self._tasks.clear()
 
+    def existing_state(self, address: str) -> ValveExtendedState | None:
+        """Return the valve's state without creating it, or None if never used."""
+        return self._states.get(address)
+
     def state(self, address: str) -> ValveExtendedState:
         """Return the valve's state, creating it on first use."""
         return self._states.setdefault(address, ValveExtendedState())
