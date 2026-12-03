@@ -19,6 +19,7 @@ from .const import (
     DATA_BLUETOOTH_OWNERS,
     DATA_DISCOVERY_DEVICE_ID,
     DATA_DISCOVERY_MANAGER,
+    DATA_EXTENDED,
     DATA_MAINTENANCE,
     DEFAULT_MANUFACTURER,
     DEFAULT_VALVE_PASSCODE,
@@ -30,6 +31,7 @@ from .const import (
 )
 from .connection import ValveConnectionManager
 from .discovery import ValveDiscoveryManager
+from .extended import ValveExtendedData
 from .maintenance import ValveMaintenance
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,12 +92,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     maintenance = ValveMaintenance(hass, entry, connection_manager)
     maintenance.async_setup()
+    extended = ValveExtendedData(hass, entry, connection_manager)
+    extended.async_setup()
 
     hass.data[DOMAIN][entry.entry_id] = {
         DATA_DISCOVERY_DEVICE_ID: discovery_device.id,
         DATA_DISCOVERY_MANAGER: discovery_manager,
         DATA_CONNECTION_MANAGER: connection_manager,
         DATA_MAINTENANCE: maintenance,
+        DATA_EXTENDED: extended,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -153,6 +158,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data[DOMAIN].get(entry.entry_id)
     try:
         if data is not None:
+            await data[DATA_EXTENDED].async_unload()
             await data[DATA_MAINTENANCE].async_unload()
             try:
                 if not await data[DATA_CONNECTION_MANAGER].async_unload():

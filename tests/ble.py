@@ -105,12 +105,15 @@ class Valve:
         self.display_writes = []
         self.cycle_writes = []
         self.clock_writes = []
+        self.advanced_settings = deque()
+        self.history = deque()
         self.cycle_replies = deque()
         self.status_bits = 0
         self.legacy_service_discovery = False
         self.operations = {name: Operation() for name in
                            ("connect", "identify", "device_list", "authenticate", "dashboard", "reset", "disconnect", "timeout",
-                            "start_notify", "stop_notify", "services", "display_setting", "cycle_action")}
+                            "start_notify", "stop_notify", "services", "display_setting", "cycle_action",
+                            "advanced_settings", "history")}
 
     def authenticated(self, counter=23):
         self.device_lists.append([device_list_frame(status=0, counter=counter)])
@@ -259,6 +262,12 @@ class Client:
             assert self.dashboard_access, "Set Time requires an authenticated peer"
             self.valve.clock_writes.append(tuple(payload[14:18]))
             return
+        elif payload in (b"v" * 20, b"w" * 20):
+            # Advanced Settings (118) and Status and History (119) reads.
+            assert self.dashboard_access, "Extended reads require an authenticated peer"
+            operation = "advanced_settings" if payload[0] == 118 else "history"
+            queue = self.valve.advanced_settings if operation == "advanced_settings" else self.valve.history
+            replies = queue.popleft() if queue else []
         elif payload == b"r" * 20:
             operation, replies = "reset", []
         else:

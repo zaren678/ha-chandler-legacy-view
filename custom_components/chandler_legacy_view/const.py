@@ -37,6 +37,7 @@ DATA_DISCOVERY_MANAGER: Final = "discovery_manager"
 DATA_CONNECTION_MANAGER: Final = "connection_manager"
 DATA_DISCOVERY_DEVICE_ID: Final = "discovery_device_id"
 DATA_MAINTENANCE: Final = "maintenance"
+DATA_EXTENDED: Final = "extended"
 
 # Polling configuration for on-demand Bluetooth connections
 CONNECTION_POLL_INTERVAL: Final = timedelta(minutes=15)

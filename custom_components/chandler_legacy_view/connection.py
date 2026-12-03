@@ -44,6 +44,16 @@ from .const import (
 )
 from .ble_operations import OwnedBluetoothOperations
 from .clock import create_set_time_payload
+from .extended_data import (
+    HISTORY_MAX_PACKETS,
+    ValveAdvancedSettingsData,
+    ValveHistoryData,
+    advanced_settings_packet_index,
+    history_graphs_complete,
+    is_history_packet,
+    parse_advanced_settings,
+    parse_status_and_history,
+)
 from .cycle import (
     CYCLE_READING, EVB034_MOVING, EVB034_WAITING_IN_BRINE_SOAK, CycleAction,
     cycle_program, evb019_cycle, evb034_moving, supports_soak,
@@ -124,6 +134,9 @@ _DEVICE_LIST_MIN_RESPONSE_LENGTH = 18
 _DASHBOARD_RESPONSE_TIMEOUT_SECONDS = 5
 _DISPLAY_READBACK_TIMEOUT_SECONDS = 9
 _CYCLE_STATUS_TIMEOUT_SECONDS = 9
+_ADVANCED_SETTINGS_RESPONSE_TIMEOUT_SECONDS = 5
+_HISTORY_RESPONSE_TIMEOUT_SECONDS = 12
+_SALT_DOSE_VALVE_TYPES = frozenset({"MeteredSoftener", "CommercialMeteredSoftener"})
 _RESET_BUFFER_TIMEOUT_SECONDS = 5
 _DISCONNECT_TIMEOUT_SECONDS = 30
 _DASHBOARD_PACKET_COUNT = 6
@@ -743,6 +756,134 @@ class ValveConnection:
         )
         # The write is done; a failed readback only delays the new Time of day.
         await self._async_request_dashboard(client)
+
+    async def async_read_advanced_settings(self) -> ValveAdvancedSettingsData:
+        """Read EVB019 Advanced Settings (118) on a fresh authenticated session."""
+        capabilities = self.entity_capabilities
+        has_salt_dose = bool(capabilities.is_twin_valve) or capabilities.valve_type in _SALT_DOSE_VALVE_TYPES
+
+        async def read(client: BaseBleakClient) -> ValveAdvancedSettingsData:
+            indexed: dict[int, bytes] = {}
+
+            def collect(packet: bytes, packets: list[bytes]) -> bool:
+                index = advanced_settings_packet_index(packet, indexed)
+                if index is None:
+                    return False
+                indexed[index] = packet
+                if len(indexed) < 2:
+                    return False
+                packets[:] = [indexed[0], indexed[1]]
+                return True
+
+            packets = await self._async_collect_packets(
+                client, ValveRequestCommand.ADVANCED_SETTINGS, collect,
+                timeout=_ADVANCED_SETTINGS_RESPONSE_TIMEOUT_SECONDS, keep_partial=False,
+            )
+            data = parse_advanced_settings(packets or [], has_salt_dose=has_salt_dose)
+            if data is None:
+                raise HomeAssistantError("Valve did not return a complete Advanced Settings response")
+            return data
+
+        return await self._async_extended_read(read)
+
+    async def async_read_status_and_history(self) -> ValveHistoryData:
+        """Read EVB019 Status and History (119) on a fresh authenticated session."""
+        capabilities = self.entity_capabilities
+
+        async def read(client: BaseBleakClient) -> ValveHistoryData:
+            def collect(packet: bytes, packets: list[bytes]) -> bool:
+                if not is_history_packet(packet):
+                    return False
+                packets.append(packet)
+                # Finish early once all three graphs have ended; otherwise the
+                # timeout ends collection and the partial response is parsed.
+                return (
+                    len(packets) >= HISTORY_MAX_PACKETS and len(packet) == 6
+                    and packet[-1] == 58 and history_graphs_complete(packets)
+                )
+
+            packets = await self._async_collect_packets(
+                client, ValveRequestCommand.STATUS_AND_HISTORY, collect,
+                timeout=_HISTORY_RESPONSE_TIMEOUT_SECONDS, keep_partial=True,
+            )
+            data = parse_status_and_history(
+                packets or [], firmware_version=capabilities.firmware_version,
+                is_twin=bool(capabilities.is_twin_valve),
+            )
+            if data is None:
+                raise HomeAssistantError("Valve did not return usable Status and History data")
+            return data
+
+        return await self._async_extended_read(read)
+
+    async def _async_extended_read(self, read):
+        """Run an EVB019-only read in a control session, like a setting write."""
+        if self._evb034_client is not None or (
+            self._advertisement is not None and self._advertisement.model == "Evb034"
+        ):
+            raise HomeAssistantError("This reading is only available for EVB019 valves")
+        result: list = []
+
+        async def control(client: BaseBleakClient) -> None:
+            if client is self._evb034_client or not self._has_dashboard_access():
+                raise HomeAssistantError("Valve has not confirmed access to this reading")
+            result.append(await read(client))
+
+        async def run() -> None:
+            async with self._async_control_session():
+                if not await self._async_poll_locked(control=control):
+                    raise HomeAssistantError("Valve did not return authenticated data for the reading")
+                self._raise_if_cleanup_pending()
+
+        task = asyncio.create_task(run())
+        self._setting_tasks.add(task)
+        try:
+            await task
+        finally:
+            self._setting_tasks.discard(task)
+            self._schedule_next_poll()
+            if self._persistent_connection_enabled and not self._setting_tasks:
+                self.schedule_poll()
+        return result[0]
+
+    async def _async_collect_packets(
+        self, client: BaseBleakClient, request: ValveRequestCommand,
+        collect: Callable[[bytes, list[bytes]], bool], *, timeout: float, keep_partial: bool,
+    ) -> list[bytes] | None:
+        """Send a request and gather notifications until collect() reports completion.
+
+        On timeout, return what was collected if keep_partial is set and any
+        packet arrived; otherwise None.
+        """
+        loop = asyncio.get_running_loop()
+        done: asyncio.Future[None] = loop.create_future()
+        packets: list[bytes] = []
+
+        def handler(_: int | str, data: bytearray) -> None:
+            if done.done():
+                return
+            packet = bytes(data)
+            _LOGGER.debug("Valve %s %s packet %s", self._address, request.name, packet.hex())
+            if collect(packet, packets):
+                done.set_result(None)
+
+        subscriptions = await self._async_subscribe_to_notifications(client, handler)
+        try:
+            if not subscriptions or not await self._async_send_request(client, request):
+                return None
+            try:
+                async with asyncio.timeout(timeout):
+                    await done
+            except TimeoutError:
+                _LOGGER.debug(
+                    "Valve %s %s timed out after %s packets", self._address, request.name, len(packets)
+                )
+                return packets if keep_partial and packets else None
+            return packets
+        finally:
+            if not done.done():
+                done.cancel()
+            await self._async_unsubscribe_notifications(client, subscriptions)
 
     async def async_cycle_action(self, action: CycleAction) -> None:
         """Send one button intent on a fresh authenticated session.

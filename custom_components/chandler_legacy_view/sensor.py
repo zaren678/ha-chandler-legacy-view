@@ -29,6 +29,7 @@ from .const import (
     DATA_CONNECTION_MANAGER,
     DATA_DISCOVERY_DEVICE_ID,
     DATA_DISCOVERY_MANAGER,
+    DATA_EXTENDED,
     DATA_MAINTENANCE,
     DOMAIN,
 )
@@ -41,6 +42,7 @@ from .connection_entity import (
 from .cycle_entity import ValveCurrentCycleSensor, ValveCycleTimeSensor, async_add_cycle_entities
 from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import ChandlerValveEntity
+from .extended import ExtendedReading, ValveExtendedData, ValveExtendedState
 from .maintenance import ValveMaintenance
 from .models import ValveAdvertisement, ValveCapabilities, ValveDashboardData
 
@@ -532,6 +534,14 @@ async def async_setup_entry(
         hass, entry, async_add_entities,
         lambda adv, conn: [ValveLastClockSyncSensor(adv, conn, maintenance)],
     )
+    extended: ValveExtendedData = hass.data[DOMAIN][entry.entry_id][DATA_EXTENDED]
+    async_add_connection_entities(
+        hass, entry, async_add_entities,
+        lambda adv, conn: [
+            *(ValveRegenPositionSensor(adv, conn, extended, index) for index in range(8)),
+            *(sensor_type(adv, conn, extended) for sensor_type in HISTORY_SENSOR_TYPES),
+        ],
+    )
     entry_data = hass.data[DOMAIN][entry.entry_id]
     discovery_manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]
     connection_manager: ValveConnectionManager = entry_data[DATA_CONNECTION_MANAGER]
@@ -591,3 +601,205 @@ async def async_setup_entry(
     for advertisement in discovery_manager.devices.values():
         _handle_discovery(advertisement)
     entry.async_on_unload(discovery_manager.async_add_listener(_handle_discovery))
+
+
+_AERATION_VALVE_TYPES = frozenset({
+    "NitroFilter", "Sidekick", "CommercialAeration", "CenturionNitroSidekick",
+    "CenturionNitroSidekickV3", "NitroPro", "NitroProSidekick",
+})
+# CsAdvancedSettingsViewModel titles for the aeration family (the fork's
+# CS_Aeration_Fltr): decompress and air release in seconds, others in minutes.
+_AERATION_POSITIONS = (
+    ("Decompress", UnitOfTime.SECONDS), ("Air release", UnitOfTime.SECONDS),
+    ("Backwash", UnitOfTime.MINUTES), ("Rest", UnitOfTime.MINUTES),
+    ("Air draw", UnitOfTime.MINUTES), ("Rapid rinse", UnitOfTime.MINUTES),
+    ("Position 7", UnitOfTime.MINUTES), ("Position 8", UnitOfTime.MINUTES),
+)
+_SALT_DOSE_VALVE_TYPES = frozenset({"MeteredSoftener", "CommercialMeteredSoftener"})
+
+
+class ValveExtendedSensor(ValveConnectionEntity, SensorEntity):
+    """A diagnostic sensor fed by an optional EVB019 response.
+
+    Disabled by default: enabling one is what makes the integration read the
+    response (Advanced Settings hourly, Status and History every 6 hours).
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _reading: ExtendedReading
+
+    def __init__(self, advertisement: ValveAdvertisement, connection: ValveConnection,
+                 extended: ValveExtendedData, suffix: str, name: str) -> None:
+        super().__init__(advertisement, connection, suffix, name)
+        self._extended = extended
+
+    @property
+    def _state(self) -> ValveExtendedState:
+        return self._extended.state(self._connection.address)
+
+    @property
+    def supported(self) -> bool:
+        return is_confirmed_evb019(self._connection)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.native_value is not None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self._extended.add_listener(self._connection, self._reading, self._publish)
+        )
+
+
+class ValveRegenPositionSensor(ValveExtendedSensor):
+    """One regeneration step's configured duration (Advanced Settings, read-only)."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _reading = ExtendedReading.ADVANCED_SETTINGS
+
+    def __init__(self, advertisement: ValveAdvertisement, connection: ValveConnection,
+                 extended: ValveExtendedData, index: int) -> None:
+        """Keep the fork's unique IDs, regen_pos_1 to regen_pos_8."""
+        self._index = index
+        super().__init__(advertisement, connection, extended, f"regen_pos_{index + 1}",
+                         f"Regen position {index + 1}")
+
+    @property
+    def _aeration(self) -> bool:
+        capabilities = self._connection.entity_capabilities
+        return capabilities.valve_type in _AERATION_VALVE_TYPES or capabilities.valve_type is None
+
+    @property
+    def _salt_dose(self) -> bool:
+        capabilities = self._connection.entity_capabilities
+        return self._index == 4 and (
+            capabilities.valve_type in _SALT_DOSE_VALVE_TYPES or bool(capabilities.is_twin_valve)
+        )
+
+    @property
+    def name(self) -> str:
+        if self._aeration and not self._salt_dose:
+            return f"{_AERATION_POSITIONS[self._index][0]} duration"
+        return self._attr_name
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        if self._salt_dose:
+            return "lb"
+        if self._aeration:
+            return _AERATION_POSITIONS[self._index][1]
+        return UnitOfTime.MINUTES
+
+    @property
+    def native_value(self) -> int | None:
+        data = self._state.advanced
+        if data is None or len(data.positions) <= self._index:
+            return None
+        return data.positions[self._index]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        data, defaults = self._state.advanced, self._state.advanced_defaults
+        attributes: dict[str, object] = {"position_index": self._index + 1}
+        if defaults is not None and len(defaults.positions) > self._index:
+            attributes["default_value"] = defaults.positions[self._index]
+        if data is not None and len(data.position_not_adjustable) > self._index:
+            attributes["not_adjustable"] = data.position_not_adjustable[self._index]
+        return attributes
+
+
+class ValveHistorySensor(ValveExtendedSensor):
+    """A counter or graph from Status and History (119)."""
+
+    _reading = ExtendedReading.HISTORY
+    _field: str
+    _graph: str | None = None
+    _graph_count_name = "days"
+
+    def __init__(self, advertisement: ValveAdvertisement, connection: ValveConnection,
+                 extended: ValveExtendedData) -> None:
+        super().__init__(advertisement, connection, extended, self._suffix, self._label)
+
+    @property
+    def native_value(self) -> float | int | None:
+        data = self._state.history
+        if data is None:
+            return None
+        value = getattr(data, self._field)
+        if self._graph is not None:
+            return float(value[-1]) if value else None
+        return value
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        data = self._state.history
+        if self._graph is None or data is None or not (values := getattr(data, self._graph)):
+            return None
+        return {self._graph: list(values), self._graph_count_name: len(values)}
+
+
+class ValveHistoryTotalGallonsSensor(ValveHistorySensor):
+    _suffix, _label, _field = "history_total_gallons", "History total gallons", "total_gallons"
+    _attr_device_class = SensorDeviceClass.WATER
+    _attr_native_unit_of_measurement = UnitOfVolume.GALLONS
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+
+class ValveHistoryTotalGallonsResettableSensor(ValveHistorySensor):
+    _suffix, _label = "history_total_gallons_resettable", "History total gallons resettable"
+    _field = "total_gallons_resettable"
+    _attr_device_class = SensorDeviceClass.WATER
+    _attr_native_unit_of_measurement = UnitOfVolume.GALLONS
+    _attr_state_class = SensorStateClass.TOTAL
+
+
+class ValveHistoryRegenCounterSensor(ValveHistorySensor):
+    _suffix, _label, _field = "history_regen_counter", "History regen count", "regen_counter"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+
+class ValveHistoryRegenCounterResettableSensor(ValveHistorySensor):
+    _suffix, _label = "history_regen_counter_resettable", "History regen count resettable"
+    _field = "regen_counter_resettable"
+    _attr_state_class = SensorStateClass.TOTAL
+
+
+class ValveHistoryWaterUsageDaySensor(ValveHistorySensor):
+    """Latest day's usage; the 62-day graph is an attribute kept out of the recorder."""
+
+    _suffix, _label = "history_water_usage_day", "History water usage day"
+    _field = _graph = "water_usage_day"
+    _attr_native_unit_of_measurement = UnitOfVolume.GALLONS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"water_usage_day", "days"})
+
+
+class ValveHistoryWaterUsageRegenSensor(ValveHistorySensor):
+    """Latest regeneration's usage; the 42-regeneration graph is unrecorded."""
+
+    _suffix, _label = "history_water_usage_regen", "History water usage per regen"
+    _field = _graph = "water_usage_regen"
+    _graph_count_name = "count"
+    _attr_native_unit_of_measurement = UnitOfVolume.GALLONS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"water_usage_regen", "count"})
+
+
+class ValveHistoryPeakFlowSensor(ValveHistorySensor):
+    """Latest day's peak flow; the 62-day graph is unrecorded."""
+
+    _suffix, _label = "history_peak_flow", "History peak flow"
+    _field = _graph = "peak_flow"
+    _attr_native_unit_of_measurement = UnitOfVolumeFlowRate.GALLONS_PER_MINUTE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"peak_flow", "days"})
+
+
+HISTORY_SENSOR_TYPES = (
+    ValveHistoryTotalGallonsSensor, ValveHistoryTotalGallonsResettableSensor,
+    ValveHistoryRegenCounterSensor, ValveHistoryRegenCounterResettableSensor,
+    ValveHistoryWaterUsageDaySensor, ValveHistoryWaterUsageRegenSensor,
+    ValveHistoryPeakFlowSensor,
+)
