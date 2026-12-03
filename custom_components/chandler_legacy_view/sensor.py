@@ -259,6 +259,44 @@ class ValveTimeOfDaySensor(ValveDashboardSensor):
             return None
 
 
+class ValveRegenerationTimeSensor(ValveDashboardSensor):
+    """Report the valve's scheduled regeneration or backwash time of day.
+
+    The EVB019 Dashboard carries only an hour (1-12) and a PM flag. Keep the
+    fork's text form, such as "10:00 PM", so existing automations still match.
+    """
+
+    _attr_name = "Regeneration time"
+
+    @classmethod
+    def supports(cls, capabilities: ValveCapabilities) -> bool:
+        """Require a confirmed EVB019; EVB034 Dashboards omit the field."""
+        firmware = capabilities.firmware_version
+        return firmware is not None and 0 < firmware < 600
+
+    def __init__(
+        self, advertisement: ValveAdvertisement, connection: ValveConnection
+    ) -> None:
+        super().__init__(
+            advertisement,
+            connection,
+            unique_id_suffix="regeneration_time",
+        )
+
+    def _extract_native_value(
+        self, dashboard: ValveDashboardData | None
+    ) -> str | None:
+        if dashboard is None:
+            return None
+        hour = dashboard.regeneration_time_hour
+        if hour is None or not 0 <= hour < 24:
+            return None
+        if hour > 12:
+            return f"{hour:02d}:00"
+        period = "PM" if dashboard.regeneration_time_is_pm else "AM"
+        return f"{12 if hour == 0 else hour}:00 {period}"
+
+
 class ValveBatteryCapacitySensor(ValveDashboardSensor):
     """Represent the battery capacity reported by a non-Clack valve."""
 
@@ -420,6 +458,7 @@ async def async_setup_entry(
         ValvePresentFlowSensor,
         ValveWaterHardnessSensor,
         ValveTimeOfDaySensor,
+        ValveRegenerationTimeSensor,
         ValveBatteryCapacitySensor,
         ValveSoftWaterRemainingSensor,
         ValveDaysUntilRegenerationSensor,
