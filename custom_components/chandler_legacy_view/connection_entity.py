@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -10,6 +9,7 @@ from .connection import ValveConnection
 from .cycle_entity import async_add_cycle_entities
 from .entity import ChandlerValveEntity
 from .models import ValveAdvertisement
+from .runtime import ChandlerConfigEntry
 
 
 def is_confirmed_evb019(connection: ValveConnection) -> bool:
@@ -66,7 +66,7 @@ ConnectionEntities = Callable[[ValveAdvertisement, ValveConnection], list[ValveC
 
 
 @callback
-def async_add_connection_entities(hass: HomeAssistant, entry: ConfigEntry,
+def async_add_connection_entities(hass: HomeAssistant, entry: ChandlerConfigEntry,
                                   add_entities: AddEntitiesCallback,
                                   create_entities: ConnectionEntities) -> None:
     """Add each valve's entities once they report support.

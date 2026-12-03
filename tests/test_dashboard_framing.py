@@ -4,7 +4,7 @@ import pytest
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.chandler_legacy_view.const import DATA_CONNECTION_MANAGER, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import dashboard_frames
 
 
@@ -22,7 +22,7 @@ async def test_malformed_response_retains_states_and_success_until_valid_recover
     entry = await runtime_factory()
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    current = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    current = entry.runtime_data.connection_manager.get_connection("valve-a")
     valve = transport.valve()
     valve.dashboards.append(dashboard_frames(gallons=135))
     await clock.run(current.async_poll())

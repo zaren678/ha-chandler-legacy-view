@@ -6,7 +6,7 @@ import pytest
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.chandler_legacy_view.const import (
-    CONF_WATCHDOG_TIMEOUT_MINUTES, DATA_CONNECTION_MANAGER, DATA_MAINTENANCE, DOMAIN,
+    CONF_WATCHDOG_TIMEOUT_MINUTES, DOMAIN,
 )
 from custom_components.chandler_legacy_view.maintenance import (
     dashboard_is_stale,
@@ -63,9 +63,9 @@ async def setup_valve(hass, runtime_factory, bluetooth_io, transport, clock):
     valve.firmware_version = 422
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    connection = runtime[DATA_CONNECTION_MANAGER].get_connection("valve-a")
-    return entry, valve, connection, runtime[DATA_MAINTENANCE]
+    runtime = entry.runtime_data
+    connection = runtime.connection_manager.get_connection("valve-a")
+    return entry, valve, connection, runtime.maintenance
 
 
 def entity_id(hass, platform, suffix):

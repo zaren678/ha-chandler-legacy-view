@@ -7,7 +7,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.chandler_legacy_view.const import DATA_CONNECTION_MANAGER, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from evb034_packets import frames
 from packets import EVB034_622, MODERN_422, TWIN_122, dashboard_frames
 
@@ -50,7 +50,7 @@ async def setup_cycle_valve(hass, runtime_factory, bluetooth_io, transport,
         payload[-2:] = bytes((firmware // 100, int(f"{firmware % 100:02}", 16)))
         bluetooth_io.advertise(manufacturer_data={1850: bytes(payload[2:])})
     await hass.async_block_till_done()
-    manager = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER]
+    manager = entry.runtime_data.connection_manager
     return manager.get_connection("valve-a"), valve
 
 

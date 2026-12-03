@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from custom_components.chandler_legacy_view.const import DOMAIN, DATA_DISCOVERY_MANAGER
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import LOGGED_SHORT_ADVERTISEMENTS, dashboard_frames
 
 
@@ -32,7 +32,7 @@ async def test_partial_startup_publishes_authenticated_readings(hass, entry_fact
     assert hass.states.get(presence).state == "on"
     assert hass.states.get(usage).state == "unknown"
     assert hass.states.get(time_record.entity_id).state == "unknown"
-    discovery = hass.data[DOMAIN][entry.entry_id][DATA_DISCOVERY_MANAGER]
+    discovery = entry.runtime_data.discovery_manager
     advertisement = discovery.devices["valve-a"]
     assert not advertisement.manufacturer_data_complete
     assert advertisement.firmware_version is None

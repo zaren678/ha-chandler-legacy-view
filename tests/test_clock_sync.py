@@ -8,7 +8,7 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.chandler_legacy_view.clock import create_set_time_payload
 from custom_components.chandler_legacy_view.const import (
-    CONF_CLOCK_SYNC_INTERVAL_HOURS, DATA_CONNECTION_MANAGER, DATA_MAINTENANCE, DOMAIN,
+    CONF_CLOCK_SYNC_INTERVAL_HOURS, DOMAIN,
 )
 from custom_components.chandler_legacy_view.maintenance import (
     clock_drift_minutes, normalize_clock_sync_interval_hours,
@@ -56,8 +56,8 @@ async def setup_valve(hass, runtime_factory, bluetooth_io, transport):
     valve.firmware_version = 422
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    return entry, valve, runtime[DATA_CONNECTION_MANAGER].get_connection("valve-a"), runtime[DATA_MAINTENANCE]
+    runtime = entry.runtime_data
+    return entry, valve, runtime.connection_manager.get_connection("valve-a"), runtime.maintenance
 
 
 async def test_sync_time_button_writes_local_time(hass, runtime_factory, bluetooth_io, transport, clock):

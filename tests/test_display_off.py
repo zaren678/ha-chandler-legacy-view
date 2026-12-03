@@ -10,7 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.chandler_legacy_view.const import (
-    DATA_CONNECTION_MANAGER, DOMAIN, PERSISTENT_EXCHANGE_TIMEOUT_SECONDS,
+    DOMAIN, PERSISTENT_EXCHANGE_TIMEOUT_SECONDS,
 )
 from custom_components.chandler_legacy_view.freshness import RECOVERY_ALLOWANCE
 from ble import NOTIFY
@@ -26,7 +26,7 @@ async def setup_display(hass, runtime_factory, bluetooth_io, transport, clock,
     # rather than a friendly name or a fabricated advertisement tail.
     bluetooth_io.advertise(manufacturer_data={})
     await hass.async_block_till_done()
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
     valve = transport.valve()
     valve.firmware_version = firmware
     valve.is_twin_valve = twin
@@ -122,7 +122,7 @@ async def test_display_writes_confirm_both_directions_and_survive_reconnect(
     # A new observation is needed after reload; stale HA state is not adopted.
     bluetooth_io.advertise(manufacturer_data={})
     await hass.async_block_till_done()
-    restored = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    restored = entry.runtime_data.connection_manager.get_connection("valve-a")
     await clock.run(restored.async_poll())
     assert entity_id(hass, "switch", "valve-a", "display_off") == identifier
     assert hass.states.get(identifier).state == "on"

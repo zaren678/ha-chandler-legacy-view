@@ -8,7 +8,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.chandler_legacy_view.const import (
-    CONNECTION_TEARDOWN_BUDGET_SECONDS, DATA_CONNECTION_MANAGER, DOMAIN,
+    CONNECTION_TEARDOWN_BUDGET_SECONDS, DOMAIN,
 )
 from packets import EVB034_622, dashboard_frames
 from test_evb034_authentication import setup_valve
@@ -25,7 +25,7 @@ async def test_reload_cancels_stalled_read_and_publishes_new_runtime_readings(
         entry = await runtime_factory()
         bluetooth_io.advertise()
         await hass.async_block_till_done()
-        old = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+        old = entry.runtime_data.connection_manager.get_connection("valve-a")
         valve = transport.valve()
         gate = valve.operations["device_list"].block()
     poll = asyncio.create_task(old.async_poll())
@@ -41,7 +41,7 @@ async def test_reload_cancels_stalled_read_and_publishes_new_runtime_readings(
     gate.release.set()
     bluetooth_io.advertise(**({"payload": EVB034_622} if evb034 else {}))
     await hass.async_block_till_done()
-    replacement = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    replacement = entry.runtime_data.connection_manager.get_connection("valve-a")
     assert replacement is not old
     if evb034:
         from evb034_packets import frames
@@ -66,8 +66,8 @@ async def test_quarantined_unload_blocks_replacement_until_late_release(
     entry = await runtime_factory()
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    old = runtime[DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    runtime = entry.runtime_data
+    old = runtime.connection_manager.get_connection("valve-a")
     valve = transport.valve()
     gate = valve.operations[operation].block()
     gate.ignore_cancellation = True
@@ -84,7 +84,7 @@ async def test_quarantined_unload_blocks_replacement_until_late_release(
     assert clock.loop.time() - start < CONNECTION_TEARDOWN_BUDGET_SECONDS
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert "Old Bluetooth cleanup is unconfirmed" in entry.reason
-    assert entry.entry_id not in hass.data.get(DOMAIN, {})
+    assert not hasattr(entry, "runtime_data")
     assert "cleanup quarantined" in caplog.text
     assert old.cleanup_pending
     # A different entry can operate another valve while setup of the old
@@ -93,7 +93,7 @@ async def test_quarantined_unload_blocks_replacement_until_late_release(
     second = await runtime_factory("second-entry")
     bluetooth_io.advertise("valve-b")
     await hass.async_block_till_done()
-    manager = hass.data[DOMAIN][second.entry_id][DATA_CONNECTION_MANAGER]
+    manager = second.runtime_data.connection_manager
     other = manager.get_connection("valve-b")
     await clock.run(other.async_poll())
     assert transport.attempts == ["valve-a", "valve-b"]
@@ -103,13 +103,13 @@ async def test_quarantined_unload_blocks_replacement_until_late_release(
     await asyncio.gather(poll, return_exceptions=True)
     valve.dashboards.clear()
     valve.dashboards.append(dashboard_frames(gallons=987))
-    assert hass.data[DOMAIN][second.entry_id][DATA_CONNECTION_MANAGER] is manager
+    assert second.runtime_data.connection_manager is manager
     # Remove the separate runtime before rediscovering valve-a so its entity
     # IDs remain owned by the original entry throughout the replacement.
     assert await clock.run(hass.config_entries.async_unload(second.entry_id))
     bluetooth_io.advertise()
     assert await clock.run(hass.config_entries.async_reload(entry.entry_id))
-    new = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    new = entry.runtime_data.connection_manager.get_connection("valve-a")
     await clock.run(new.async_poll())
     assert new.dashboard_data.water_usage == 987
 
@@ -120,7 +120,7 @@ async def test_switch_off_reports_unconfirmed_disconnect_and_keeps_off_state(
     entry = await runtime_factory()
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
     await connection.async_set_persistent_connection_enabled(True)
     await clock.run(connection.async_poll())
     gate = transport.valve().operations["disconnect"].block()

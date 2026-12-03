@@ -15,7 +15,7 @@ from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from custom_components.chandler_legacy_view.const import DATA_CONNECTION_MANAGER, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import (
     EVB034_622,
     LEGACY_310,
@@ -74,7 +74,7 @@ async def existing_dashboard_entities(hass, runtime_factory, bluetooth_io):
 
 
 def connection(hass, entry):
-    return hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    return entry.runtime_data.connection_manager.get_connection("valve-a")
 
 
 @pytest.mark.parametrize("firmware,valve_type,clack,metered", [

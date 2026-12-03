@@ -6,7 +6,7 @@ import pytest
 from homeassistant.const import EntityStateAttribute
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-from custom_components.chandler_legacy_view.const import DOMAIN, DATA_CONNECTION_MANAGER
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import dashboard_frames
 
 
@@ -17,7 +17,7 @@ def sensor_id(hass, suffix):
 
 
 def connection(hass, entry):
-    return hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    return entry.runtime_data.connection_manager.get_connection("valve-a")
 
 
 async def test_clock_default_is_disabled_but_shared_data_stays_fresh(hass, runtime_factory, bluetooth_io, transport, clock):

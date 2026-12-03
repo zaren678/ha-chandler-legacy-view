@@ -15,12 +15,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import (
     CONF_DEFAULT_PASSCODE,
     CONF_DEVICE_PASSCODES,
-    DATA_CONNECTION_MANAGER,
     DATA_BLUETOOTH_OWNERS,
-    DATA_DISCOVERY_DEVICE_ID,
-    DATA_DISCOVERY_MANAGER,
-    DATA_EXTENDED,
-    DATA_MAINTENANCE,
     DEFAULT_MANUFACTURER,
     DEFAULT_VALVE_PASSCODE,
     DISCOVERY_DEVICE_MODEL,
@@ -33,6 +28,7 @@ from .connection import ValveConnectionManager
 from .discovery import ValveDiscoveryManager
 from .extended import ValveExtendedData
 from .maintenance import ValveMaintenance
+from .runtime import ChandlerConfigEntry, ChandlerRuntimeData
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,21 +37,18 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Initialize shared integration storage; valve setup uses UI config entries."""
+    """Accept setup; valves are configured through a UI config entry."""
 
-    hass.data.setdefault(DOMAIN, {})
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ChandlerConfigEntry) -> bool:
     """Set up discovery, polling, and entities for a UI config entry.
 
     Raise ConfigEntryNotReady while this entry's previous Bluetooth owner is
     quarantined. Setup can retry after confirmed cleanup instead of opening
     a replacement connection over unfinished external work.
     """
-
-    hass.data.setdefault(DOMAIN, {})
 
     pending = [
         owner.address for owner in hass.data.get(DATA_BLUETOOTH_OWNERS, {}).values()
@@ -98,13 +91,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     extended = ValveExtendedData(hass, entry, connection_manager)
     extended.async_setup()
 
-    hass.data[DOMAIN][entry.entry_id] = {
-        DATA_DISCOVERY_DEVICE_ID: discovery_device.id,
-        DATA_DISCOVERY_MANAGER: discovery_manager,
-        DATA_CONNECTION_MANAGER: connection_manager,
-        DATA_MAINTENANCE: maintenance,
-        DATA_EXTENDED: extended,
-    }
+    entry.runtime_data = ChandlerRuntimeData(
+        discovery_device_id=discovery_device.id,
+        discovery_manager=discovery_manager,
+        connection_manager=connection_manager,
+        maintenance=maintenance,
+        extended=extended,
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -146,7 +139,7 @@ def get_configured_passcode(entry: ConfigEntry, address: str | None = None) -> s
     return normalized_default
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ChandlerConfigEntry) -> bool:
     """Unload platforms and local runtime, retaining any quarantined I/O owner.
 
     Return False if HA refuses platform unload. True means logical unload
@@ -158,37 +151,31 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not unload_ok:
         return False
 
-    data = hass.data[DOMAIN].get(entry.entry_id)
+    data = entry.runtime_data
+    await data.extended.async_unload()
+    await data.maintenance.async_unload()
     try:
-        if data is not None:
-            await data[DATA_EXTENDED].async_unload()
-            await data[DATA_MAINTENANCE].async_unload()
-            try:
-                if not await data[DATA_CONNECTION_MANAGER].async_unload():
-                    # Logical unload can finish with the external owner in
-                    # quarantine. FAILED_UNLOAD is terminal in HA; instead
-                    # replacement setup retries until release is confirmed.
-                    _LOGGER.error(
-                        "Entry %s unloaded with Bluetooth cleanup quarantined; "
-                        "replacement setup will retry until the adapter/proxy "
-                        "confirms release", entry.entry_id,
-                    )
-            finally:
-                await data[DATA_DISCOVERY_MANAGER].async_unload()
+        if not await data.connection_manager.async_unload():
+            # Logical unload can finish with the external owner in
+            # quarantine. FAILED_UNLOAD is terminal in HA; instead
+            # replacement setup retries until release is confirmed.
+            _LOGGER.error(
+                "Entry %s unloaded with Bluetooth cleanup quarantined; "
+                "replacement setup will retry until the adapter/proxy "
+                "confirms release", entry.entry_id,
+            )
     finally:
-        if hass.data[DOMAIN].get(entry.entry_id) is data:
-            hass.data[DOMAIN].pop(entry.entry_id, None)
-        if not hass.data.get(DOMAIN):
-            hass.data.pop(DOMAIN, None)
+        await data.discovery_manager.async_unload()
 
+    # Home Assistant removes entry.runtime_data once this returns.
     return unload_ok
 
 
-async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_reload_entry(hass: HomeAssistant, entry: ChandlerConfigEntry) -> None:
     """Apply monitoring preferences live, or reload when credentials changed."""
 
-    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
-    manager = runtime[DATA_CONNECTION_MANAGER] if runtime else None
+    runtime: ChandlerRuntimeData | None = getattr(entry, "runtime_data", None)
+    manager = runtime.connection_manager if runtime else None
     if manager is not None and not manager.authentication_configuration_changed():
         await manager.async_apply_preferences()
     else:

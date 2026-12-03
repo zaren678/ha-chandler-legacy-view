@@ -11,7 +11,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from custom_components import chandler_legacy_view as integration
-from custom_components.chandler_legacy_view.const import DATA_CONNECTION_MANAGER, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from custom_components.chandler_legacy_view.preferences import (
     INHERIT_PERSISTENT_INTERVAL, PERSISTENT_ENABLED, PERSISTENT_INTERVAL,
     PREFERENCES_VERSION, VALVE_PREFERENCES,
@@ -159,7 +159,7 @@ async def test_real_storage_restores_before_first_poll_even_with_disabled_contro
     await integration.async_setup(restored, {})
     restored.config.components.add(DOMAIN)
     await saved_entry.async_setup_locked(restored)
-    connection = restored.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = saved_entry.runtime_data.connection_manager.get_connection("valve-a")
     assert connection.persistent_connection_enabled is enabled
     assert connection.persistent_poll_interval == interval
     assert connection.on_demand_poll_interval == 7200

@@ -5,7 +5,7 @@ import pytest
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
-from custom_components.chandler_legacy_view.const import DOMAIN, DATA_CONNECTION_MANAGER
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import MODERN_422
 
 
@@ -102,7 +102,7 @@ async def test_live_session_defers_published_loss_until_cleanup(hass, runtime_fa
     bluetooth_io.expire()
     await hass.async_block_till_done()
     assert hass.states.get(presence).state == "on"
-    manager = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER]
+    manager = entry.runtime_data.connection_manager
     assert manager.get_connection("valve-a").available
     gate = valve.operations["disconnect"].block()
     disable = asyncio.create_task(hass.services.async_call("switch", "turn_off", {"entity_id": persistent}, blocking=True))

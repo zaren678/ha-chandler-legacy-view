@@ -6,7 +6,7 @@ from homeassistant.components import bluetooth
 from homeassistant.helpers import entity_registry as er
 
 from bluetooth_replay import BluetoothReplay
-from custom_components.chandler_legacy_view.const import DATA_DISCOVERY_MANAGER, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import MODERN_422, raw_advertisement
 
 
@@ -35,7 +35,7 @@ async def setup_entities(hass, entry_factory, runtime_factory):
     entry = entry_factory()
     hass.config_entries.async_update_entry(entry, pref_disable_polling=True)
     await runtime_factory(entry=entry)
-    return hass.data[DOMAIN][entry.entry_id][DATA_DISCOVERY_MANAGER]
+    return entry.runtime_data.discovery_manager
 
 
 def state(hass, suffix=""):

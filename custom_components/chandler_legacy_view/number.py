@@ -5,17 +5,12 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.number import NumberEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
-    DATA_CONNECTION_MANAGER,
-    DATA_DISCOVERY_DEVICE_ID,
-    DATA_DISCOVERY_MANAGER,
-    DOMAIN,
     MAX_PERSISTENT_POLL_INTERVAL_SECONDS,
     MIN_PERSISTENT_POLL_INTERVAL_SECONDS,
 )
@@ -23,6 +18,7 @@ from .connection import ValveConnection, ValveConnectionManager
 from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import ChandlerValveEntity
 from .models import ValveAdvertisement
+from .runtime import ChandlerConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,14 +82,14 @@ class ValvePersistentPollIntervalNumber(ChandlerValveEntity, NumberEntity):
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: ChandlerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up persistent poll interval numbers for Chandler valves."""
 
-    entry_data = hass.data[DOMAIN][entry.entry_id]
-    discovery_manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]
-    connection_manager: ValveConnectionManager = entry_data[DATA_CONNECTION_MANAGER]
+    entry_data = entry.runtime_data
+    discovery_manager: ValveDiscoveryManager = entry_data.discovery_manager
+    connection_manager: ValveConnectionManager = entry_data.connection_manager
 
     entities: dict[str, ValvePersistentPollIntervalNumber] = {}
 
@@ -113,7 +109,7 @@ async def async_setup_entry(
                 return None, new_entities
 
             entity = ValvePersistentPollIntervalNumber(advertisement, connection)
-            entity.async_set_via_device_id(entry_data[DATA_DISCOVERY_DEVICE_ID])
+            entity.async_set_via_device_id(entry_data.discovery_device_id)
             entities[advertisement.address] = entity
             new_entities.append(entity)
 

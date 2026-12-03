@@ -9,7 +9,7 @@ History packet starts with the 119 119 header.
 from homeassistant.core import CoreState
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.chandler_legacy_view.const import DATA_CONNECTION_MANAGER, DATA_EXTENDED, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from custom_components.chandler_legacy_view.extended import ExtendedReading
 from packets import MODERN_422
 from custom_components.chandler_legacy_view.extended_data import (
@@ -108,8 +108,8 @@ async def setup_with_enabled(hass, runtime_factory, entry_factory, bluetooth_io,
     payload[11] = 10  # CenturionNitroSidekick, the aeration family
     bluetooth_io.advertise(name="CS_Aeration_Fltr", payload=bytes(payload))
     await hass.async_block_till_done()
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    return valve, runtime[DATA_CONNECTION_MANAGER].get_connection("valve-a"), runtime[DATA_EXTENDED]
+    runtime = entry.runtime_data
+    return valve, runtime.connection_manager.get_connection("valve-a"), runtime.extended
 
 
 def state(hass, suffix):

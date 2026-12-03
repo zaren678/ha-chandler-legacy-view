@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 from homeassistant.helpers import entity_registry as er
-from custom_components.chandler_legacy_view.const import DOMAIN, DATA_CONNECTION_MANAGER
+from custom_components.chandler_legacy_view.const import DOMAIN
 from custom_components.chandler_legacy_view.const import (
     CONF_DEFAULT_PASSCODE, CONF_DEVICE_PASSCODES, CONF_DEVICE_ADDRESS, CONF_DEVICE_PASSCODE,
 )
@@ -18,7 +18,7 @@ async def setup_valve(hass, runtime_factory, bluetooth_io, transport):
     await hass.async_block_till_done()
     valve = transport.valve()
     valve.firmware_version = 622
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
     registry = er.async_get(hass)
     lockout = registry.async_get_entity_id("switch", DOMAIN, "valve-a_authentication_lockout")
     return entry, connection, valve, lockout
@@ -133,7 +133,7 @@ async def test_per_valve_pin_correction_reloads_and_recovers_the_newer_session(
     await hass.async_block_till_done()
     valve = transport.valve()
     valve.firmware_version = 622
-    manager = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER]
+    manager = entry.runtime_data.connection_manager
     original = manager.get_connection("valve-a")
     await clock.run(original.async_poll())
     assert original.authentication_lockout
@@ -143,7 +143,7 @@ async def test_per_valve_pin_correction_reloads_and_recovers_the_newer_session(
     })
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
-    replacement = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    replacement = entry.runtime_data.connection_manager.get_connection("valve-a")
     assert replacement is not original
     await clock.run(replacement.async_poll())
     assert replacement.last_success is not None

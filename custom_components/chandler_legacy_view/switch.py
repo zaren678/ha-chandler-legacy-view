@@ -5,21 +5,15 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import (
-    DATA_CONNECTION_MANAGER,
-    DATA_DISCOVERY_DEVICE_ID,
-    DATA_DISCOVERY_MANAGER,
-    DOMAIN,
-)
 from .connection import ValveConnection, ValveConnectionManager
 from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import ChandlerValveEntity
 from .models import ValveAdvertisement
+from .runtime import ChandlerConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -210,14 +204,14 @@ class ValveDisplayOffSwitch(ChandlerValveEntity, SwitchEntity):
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: ChandlerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up configuration switches for Chandler valves."""
 
-    entry_data = hass.data[DOMAIN][entry.entry_id]
-    discovery_manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]
-    connection_manager: ValveConnectionManager = entry_data[DATA_CONNECTION_MANAGER]
+    entry_data = entry.runtime_data
+    discovery_manager: ValveDiscoveryManager = entry_data.discovery_manager
+    connection_manager: ValveConnectionManager = entry_data.connection_manager
 
     persistent_entities: dict[str, ValvePersistentConnectionSwitch] = {}
     auth_entities: dict[str, ValveAuthenticationLockoutSwitch] = {}
@@ -241,7 +235,7 @@ async def async_setup_entry(
         if not connection.display_off_supported:
             return []
         entity = ValveDisplayOffSwitch(advertisement, connection)
-        entity.async_set_via_device_id(entry_data[DATA_DISCOVERY_DEVICE_ID])
+        entity.async_set_via_device_id(entry_data.discovery_device_id)
         display_entities[advertisement.address] = entity
         return [entity]
 
@@ -263,7 +257,7 @@ async def async_setup_entry(
                 return None, new_entities
 
             entity = ValvePersistentConnectionSwitch(advertisement, connection)
-            entity.async_set_via_device_id(entry_data[DATA_DISCOVERY_DEVICE_ID])
+            entity.async_set_via_device_id(entry_data.discovery_device_id)
             persistent_entities[advertisement.address] = entity
             new_entities.append(entity)
 
@@ -290,7 +284,7 @@ async def async_setup_entry(
                 return None, new_entities
 
             entity = ValveAuthenticationLockoutSwitch(advertisement, connection)
-            entity.async_set_via_device_id(entry_data[DATA_DISCOVERY_DEVICE_ID])
+            entity.async_set_via_device_id(entry_data.discovery_device_id)
             auth_entities[advertisement.address] = entity
             new_entities.append(entity)
 

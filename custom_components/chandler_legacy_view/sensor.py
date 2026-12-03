@@ -10,7 +10,6 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
@@ -25,14 +24,6 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import (
-    DATA_CONNECTION_MANAGER,
-    DATA_DISCOVERY_DEVICE_ID,
-    DATA_DISCOVERY_MANAGER,
-    DATA_EXTENDED,
-    DATA_MAINTENANCE,
-    DOMAIN,
-)
 from .connection import ValveConnection, ValveConnectionManager
 from .connection_entity import (
     ValveConnectionEntity,
@@ -45,6 +36,7 @@ from .entity import ChandlerValveEntity
 from .extended import ExtendedReading, ValveExtendedData, ValveExtendedState
 from .maintenance import ValveMaintenance
 from .models import ValveAdvertisement, ValveCapabilities, ValveDashboardData
+from .runtime import ChandlerConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -516,7 +508,7 @@ class ValveLastClockSyncSensor(ValveConnectionEntity, SensorEntity):
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: ChandlerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up dashboard-driven sensors for Chandler valves."""
@@ -529,12 +521,12 @@ async def async_setup_entry(
         hass, entry, async_add_entities,
         lambda adv, conn: [ValveLastSuccessfulUpdateSensor(adv, conn)],
     )
-    maintenance: ValveMaintenance = hass.data[DOMAIN][entry.entry_id][DATA_MAINTENANCE]
+    maintenance: ValveMaintenance = entry.runtime_data.maintenance
     async_add_connection_entities(
         hass, entry, async_add_entities,
         lambda adv, conn: [ValveLastClockSyncSensor(adv, conn, maintenance)],
     )
-    extended: ValveExtendedData = hass.data[DOMAIN][entry.entry_id][DATA_EXTENDED]
+    extended: ValveExtendedData = entry.runtime_data.extended
     async_add_connection_entities(
         hass, entry, async_add_entities,
         lambda adv, conn: [
@@ -542,9 +534,9 @@ async def async_setup_entry(
             *(sensor_type(adv, conn, extended) for sensor_type in HISTORY_SENSOR_TYPES),
         ],
     )
-    entry_data = hass.data[DOMAIN][entry.entry_id]
-    discovery_manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]
-    connection_manager: ValveConnectionManager = entry_data[DATA_CONNECTION_MANAGER]
+    entry_data = entry.runtime_data
+    discovery_manager: ValveDiscoveryManager = entry_data.discovery_manager
+    connection_manager: ValveConnectionManager = entry_data.connection_manager
 
     sensor_types = (
         ValvePresentFlowSensor,
@@ -589,7 +581,7 @@ async def async_setup_entry(
                 if sensor_type in sensors or not sensor_type.supports(capabilities):
                     continue
                 entity = sensor_type(latest, connection)
-                entity.async_set_via_device_id(entry_data[DATA_DISCOVERY_DEVICE_ID])
+                entity.async_set_via_device_id(entry_data.discovery_device_id)
                 sensors[sensor_type] = entity
                 new_entities.append(entity)
             if new_entities:

@@ -9,14 +9,13 @@ from custom_components.chandler_legacy_view.const import (
     CONF_DEVICE_ADDRESS,
     CONF_DEVICE_PASSCODE,
     CONF_DEVICE_PASSCODES,
-    DATA_CONNECTION_MANAGER,
     DOMAIN,
 )
 from packets import dashboard_frames
 
 
 def manager(hass, entry):
-    return hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER]
+    return entry.runtime_data.connection_manager
 
 
 def entity_id(hass, domain, address, suffix):

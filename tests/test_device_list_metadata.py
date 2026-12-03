@@ -6,7 +6,7 @@ import pytest
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from custom_components.chandler_legacy_view.const import (
-    DATA_CONNECTION_MANAGER, DATA_DISCOVERY_MANAGER, DOMAIN,
+    DOMAIN,
 )
 from custom_components.chandler_legacy_view.models import ValveAdvertisement
 from packets import dashboard_frames, device_list_frame
@@ -40,7 +40,7 @@ async def test_device_list_version_recovers_published_readings_without_advertise
         response[7:12] = legacy
     valve.device_lists.append([bytes(response[:length])])
     valve.dashboards.append(dashboard_frames(gallons=987))
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
     await clock.run(connection.async_poll())
     registry = er.async_get(hass)
     usage = registry.async_get_entity_id("sensor", DOMAIN, "valve-a_water_usage_today")
@@ -48,7 +48,7 @@ async def test_device_list_version_recovers_published_readings_without_advertise
     assert connection.last_success is not None
     assert valve.authentication_payloads == []
     assert not connection.authentication_lockout
-    advertisement = hass.data[DOMAIN][entry.entry_id][DATA_DISCOVERY_MANAGER].devices["valve-a"]
+    advertisement = entry.runtime_data.discovery_manager.devices["valve-a"]
     assert advertisement.firmware_version is None
     assert advertisement.model is None
     assert not advertisement.manufacturer_data_complete

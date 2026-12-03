@@ -8,14 +8,12 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .connection import ValveConnection
 from .connection_entity import ValveConnectionEntity, async_add_connection_entities
-from .const import DATA_DISCOVERY_DEVICE_ID, DATA_DISCOVERY_MANAGER, DATA_MAINTENANCE, DOMAIN
 from .cycle_entity import ValveCycleBinarySensor, async_add_cycle_entities
 from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import (
@@ -34,6 +32,7 @@ from .entity import (
 )
 from .maintenance import RECOVERY_REFRESH_ATTEMPTS, ValveMaintenance
 from .models import ValveAdvertisement
+from .runtime import ChandlerConfigEntry
 
 
 class ValvePresenceBinarySensor(ChandlerValveEntity, BinarySensorEntity):
@@ -340,7 +339,7 @@ class ValveRecoveryRequiredBinarySensor(ValveConnectionEntity, BinarySensorEntit
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: ChandlerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up valve presence binary sensors from a config entry."""
@@ -354,13 +353,13 @@ async def async_setup_entry(
             ValveCycleBinarySensor(adv, conn, "aerating", "aeration_active", "Aeration active"),
         ],
     )
-    entry_data = hass.data[DOMAIN][entry.entry_id]
-    maintenance: ValveMaintenance = entry_data[DATA_MAINTENANCE]
+    entry_data = entry.runtime_data
+    maintenance: ValveMaintenance = entry_data.maintenance
     async_add_connection_entities(
         hass, entry, async_add_entities,
         lambda adv, conn: [ValveRecoveryRequiredBinarySensor(adv, conn, maintenance)],
     )
-    manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]
+    manager: ValveDiscoveryManager = entry_data.discovery_manager
     entities: dict[str, dict[str, ChandlerValveEntity]] = {}
 
     def _ensure_entities_for_advertisement(
@@ -381,7 +380,7 @@ async def async_setup_entry(
             entity = device_entities.get(key)
             if entity is None:
                 entity = factory()
-                entity.async_set_via_device_id(entry_data[DATA_DISCOVERY_DEVICE_ID])
+                entity.async_set_via_device_id(entry_data.discovery_device_id)
                 device_entities[key] = entity
                 new_entities.append(entity)
             return entity

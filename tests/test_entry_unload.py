@@ -4,14 +4,14 @@ import asyncio
 import pytest
 from homeassistant.config_entries import ConfigEntryState, OperationNotAllowed
 from homeassistant.helpers import entity_registry as er
-from custom_components.chandler_legacy_view.const import DOMAIN, DATA_CONNECTION_MANAGER, DATA_DISCOVERY_MANAGER
+from custom_components.chandler_legacy_view.const import DOMAIN
 
 
 async def test_failed_platform_unload_retains_runtime_and_blocks_retry(hass, runtime_factory, bluetooth_io, monkeypatch):
     entry = await runtime_factory()
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    runtime = hass.data[DOMAIN][entry.entry_id]
+    runtime = entry.runtime_data
     presence = er.async_get(hass).async_get_entity_id("binary_sensor", DOMAIN, "valve-a")
     advertisements = list(bluetooth_io.advertisement_callbacks)
     unavailable = list(bluetooth_io.unavailable_callbacks)
@@ -25,7 +25,7 @@ async def test_failed_platform_unload_retains_runtime_and_blocks_retry(hass, run
         context.setattr(hass.config_entries, "async_unload_platforms", refuse)
         assert not await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.FAILED_UNLOAD
-    assert hass.data[DOMAIN][entry.entry_id] is runtime
+    assert entry.runtime_data is runtime
     assert hass.states.get(presence).state == "on"
     assert bluetooth_io.advertisement_callbacks == advertisements
     assert bluetooth_io.unavailable_callbacks == unavailable
@@ -34,28 +34,29 @@ async def test_failed_platform_unload_retains_runtime_and_blocks_retry(hass, run
     with pytest.raises(OperationNotAllowed, match="non recoverable state"):
         await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.FAILED_UNLOAD
-    assert hass.data[DOMAIN][entry.entry_id] is runtime
+    assert entry.runtime_data is runtime
 
 
 async def test_successful_unload_preserves_other_entry_and_discovery(hass, runtime_factory, bluetooth_io):
     first = await runtime_factory("first")
     other = await runtime_factory("other")
-    other_runtime = hass.data[DOMAIN][other.entry_id]
+    other_runtime = other.runtime_data
     assert await hass.config_entries.async_unload(first.entry_id)
     assert first.state is ConfigEntryState.NOT_LOADED
     assert other.state is ConfigEntryState.LOADED
-    assert hass.data[DOMAIN] == {other.entry_id: other_runtime}
+    assert not hasattr(first, "runtime_data")
+    assert other.runtime_data is other_runtime
     bluetooth_io.advertise()
     await hass.async_block_till_done()
     identifier = er.async_get(hass).async_get_entity_id("binary_sensor", DOMAIN, "valve-a")
     assert hass.states.get(identifier).state == "on"
-    assert other_runtime[DATA_CONNECTION_MANAGER].get_connection("valve-a").available
+    assert other_runtime.connection_manager.get_connection("valve-a").available
 
 
 async def test_unexpected_connection_cleanup_error_still_releases_discovery(hass, runtime_factory, bluetooth_io, monkeypatch, caplog):
     entry = await runtime_factory()
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    manager = runtime[DATA_CONNECTION_MANAGER]
+    runtime = entry.runtime_data
+    manager = runtime.connection_manager
     unload = manager.async_unload
     async def unexpected_failure():
         await unload()
@@ -67,7 +68,7 @@ async def test_unexpected_connection_cleanup_error_still_releases_discovery(hass
     assert entry.state is ConfigEntryState.FAILED_UNLOAD
     assert "Unexpected cleanup failure" in caplog.text
     assert DOMAIN not in hass.data
-    assert runtime[DATA_DISCOVERY_MANAGER].devices == {}
+    assert runtime.discovery_manager.devices == {}
     assert bluetooth_io.advertisement_callbacks == []
     assert bluetooth_io.unavailable_callbacks == []
 
@@ -76,7 +77,7 @@ async def test_cancelled_platform_unload_retains_runtime_and_blocks_retry(hass, 
     entry = await runtime_factory()
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    runtime = hass.data[DOMAIN][entry.entry_id]
+    runtime = entry.runtime_data
     identifier = er.async_get(hass).async_get_entity_id("binary_sensor", DOMAIN, "valve-a")
     advertisements = list(bluetooth_io.advertisement_callbacks)
     unavailable = list(bluetooth_io.unavailable_callbacks)
@@ -88,7 +89,7 @@ async def test_cancelled_platform_unload_retains_runtime_and_blocks_retry(hass, 
         with pytest.raises(asyncio.CancelledError):
             await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
-    assert hass.data[DOMAIN][entry.entry_id] is runtime
+    assert entry.runtime_data is runtime
     assert hass.states.get(identifier).state == "on"
     assert bluetooth_io.advertisement_callbacks == advertisements
     assert bluetooth_io.unavailable_callbacks == unavailable
@@ -97,14 +98,14 @@ async def test_cancelled_platform_unload_retains_runtime_and_blocks_retry(hass, 
     with pytest.raises(OperationNotAllowed, match="non recoverable state"):
         await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
-    assert hass.data[DOMAIN][entry.entry_id] is runtime
+    assert entry.runtime_data is runtime
 
 
 async def test_concurrent_entry_unloads_preserve_cancellation(hass, runtime_factory, bluetooth_io, transport, clock):
     first = await runtime_factory("first")
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    manager = hass.data[DOMAIN][first.entry_id][DATA_CONNECTION_MANAGER]
+    manager = first.runtime_data.connection_manager
     connection = manager.get_connection("valve-a")
     await connection.async_set_persistent_connection_enabled(True)
     await connection.async_poll()

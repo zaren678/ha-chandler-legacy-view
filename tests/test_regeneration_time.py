@@ -3,7 +3,7 @@
 import pytest
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.chandler_legacy_view.const import DATA_CONNECTION_MANAGER, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import EVB034_622, dashboard_frames
 
 
@@ -30,7 +30,7 @@ async def test_evb019_reports_regeneration_time(
     transport.valve().dashboards.append(regeneration_dashboard(hour, is_pm))
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
     await clock.run(connection.async_refresh())
     await hass.async_block_till_done()
 

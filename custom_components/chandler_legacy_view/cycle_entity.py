@@ -4,17 +4,16 @@ from collections.abc import Callable
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .connection import ValveConnection
-from .const import DATA_CONNECTION_MANAGER, DATA_DISCOVERY_DEVICE_ID, DATA_DISCOVERY_MANAGER, DOMAIN
 from .cycle import CYCLE_READING, cycle_program, supports_aeration, supports_evb019_soak, supports_soak
 from .discovery import ValveDiscoveryChange
 from .entity import ChandlerValveEntity
 from .models import ValveAdvertisement, ValveCycleStatus
+from .runtime import ChandlerConfigEntry
 
 
 class ValveCycleEntity(ChandlerValveEntity):
@@ -170,7 +169,7 @@ CycleEntities = Callable[[ValveAdvertisement, ValveConnection], list[ValveCycleE
 
 
 @callback
-def async_add_cycle_entities(hass: HomeAssistant, entry: ConfigEntry,
+def async_add_cycle_entities(hass: HomeAssistant, entry: ChandlerConfigEntry,
                              add_entities: AddEntitiesCallback,
                              create_entities: CycleEntities) -> None:
     """Add eligible cycle entities now or when confirmed identity arrives.
@@ -179,9 +178,9 @@ def async_add_cycle_entities(hass: HomeAssistant, entry: ConfigEntry,
     existing IDs if eligibility changes. Entry unload removes discovery and
     acquisition listeners. Enabled entities own their reading listeners.
     """
-    entry_data = hass.data[DOMAIN][entry.entry_id]
-    discover = entry_data[DATA_DISCOVERY_MANAGER]
-    connections = entry_data[DATA_CONNECTION_MANAGER]
+    entry_data = entry.runtime_data
+    discover = entry_data.discovery_manager
+    connections = entry_data.connection_manager
     devices: dict[str, list[ValveCycleEntity]] = {}
     registered: set[str] = set()
 
@@ -200,7 +199,7 @@ def async_add_cycle_entities(hass: HomeAssistant, entry: ConfigEntry,
                 added = [entity for entity in entities
                          if entity.unique_id not in registered and entity.supported]
                 for entity in added:
-                    entity.async_set_via_device_id(entry_data[DATA_DISCOVERY_DEVICE_ID])
+                    entity.async_set_via_device_id(entry_data.discovery_device_id)
                     registered.add(entity.unique_id)
                 if added:
                     add_entities(added)

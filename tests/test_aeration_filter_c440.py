@@ -8,7 +8,7 @@ device's serial number and address are not used.
 
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.chandler_legacy_view.const import DATA_CONNECTION_MANAGER, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from custom_components.chandler_legacy_view.cycle import cycle_program
 from packets import device_list_frame
 from test_cycle_actions import press
@@ -42,7 +42,7 @@ async def test_aeration_filter_identified_by_device_list_gets_every_feature(
     valve.auth_replies.append([device_list(status=128, counter=232)])
     bluetooth_io.advertise(name="CS_Aeration_Fltr", manufacturer_data={1850: SHORT_BROADCAST})
     await hass.async_block_till_done()
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
 
     # Short broadcasts publish no firmware; the first authenticated poll does.
     valve.dashboards.append(cycle_dashboard(0, active=0, timer=0))

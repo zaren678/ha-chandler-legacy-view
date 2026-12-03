@@ -1,7 +1,6 @@
 """Regeneration and backwash action buttons for Chandler valves."""
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -11,11 +10,11 @@ from .connection_entity import (
     async_add_connection_entities,
     is_confirmed_evb019,
 )
-from .const import DATA_MAINTENANCE, DOMAIN
 from .cycle import CycleAction, supports_soak
 from .cycle_entity import ValveCycleEntity, async_add_cycle_entities
 from .maintenance import ValveMaintenance
 from .models import ValveAdvertisement
+from .runtime import ChandlerConfigEntry
 
 
 class ValveCycleButton(ValveCycleEntity, ButtonEntity):
@@ -98,7 +97,7 @@ class ValveSyncTimeButton(ValveConnectionEntity, ButtonEntity):
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: ChandlerConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Register supported operation buttons on each valve device."""
     async_add_cycle_entities(
@@ -111,7 +110,7 @@ async def async_setup_entry(
         hass, entry, async_add_entities,
         lambda advertisement, connection: [ValveRefreshButton(advertisement, connection)],
     )
-    maintenance: ValveMaintenance = hass.data[DOMAIN][entry.entry_id][DATA_MAINTENANCE]
+    maintenance: ValveMaintenance = entry.runtime_data.maintenance
     async_add_connection_entities(
         hass, entry, async_add_entities,
         lambda advertisement, connection: [

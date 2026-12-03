@@ -7,7 +7,7 @@ from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er, device_registry as dr
 from homeassistant.util import dt as dt_util
-from custom_components.chandler_legacy_view.const import DOMAIN, DATA_CONNECTION_MANAGER
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import EVB034_622
 from evb034_packets import frames
 
@@ -32,7 +32,7 @@ async def setup_readings(hass, entry_factory, runtime_factory, bluetooth_io, tra
         "dlf": firmware, "dlc": 23, "as": 1, "dlvt": valve_type,
         "dli": 0, "dlic": 0, "gbre": 1, **identity,
     }))
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
     return entry, connection, valve
 
 

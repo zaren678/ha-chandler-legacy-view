@@ -4,7 +4,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.chandler_legacy_view.const import DATA_CONNECTION_MANAGER, DOMAIN
+from custom_components.chandler_legacy_view.const import DOMAIN
 from packets import dashboard_frames
 
 
@@ -36,7 +36,7 @@ async def test_refresh_now_reads_the_dashboard(hass, runtime_factory, bluetooth_
     await clock.run(press(hass))
     assert valve.dashboard_requests == requests + 1
     assert hass.states.get(entity_id(hass, "sensor", "water_usage_today")).state == "321"
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
     assert connection.last_success is not None
 
 
@@ -50,7 +50,7 @@ async def test_refresh_now_follows_bluetooth_presence(hass, runtime_factory, blu
     bluetooth_io.expire()
     await hass.async_block_till_done()
     assert hass.states.get(button).state == "unavailable"
-    connection = hass.data[DOMAIN][entry.entry_id][DATA_CONNECTION_MANAGER].get_connection("valve-a")
+    connection = entry.runtime_data.connection_manager.get_connection("valve-a")
     with pytest.raises(HomeAssistantError):
         await connection.async_refresh()
 

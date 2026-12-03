@@ -3,23 +3,23 @@
 import asyncio
 import logging
 from homeassistant.helpers import entity_registry as er
-from custom_components.chandler_legacy_view.const import DOMAIN, DATA_CONNECTION_MANAGER, DATA_DISCOVERY_MANAGER
+from custom_components.chandler_legacy_view.const import DOMAIN
 
 
 async def test_repeated_cancellation_releases_session_and_discovery(hass, runtime_factory, bluetooth_io, transport, clock, caplog):
     entry = await runtime_factory()
     bluetooth_io.advertise()
     await hass.async_block_till_done()
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    manager = runtime[DATA_CONNECTION_MANAGER]
-    discovery = runtime[DATA_DISCOVERY_MANAGER]
+    runtime = entry.runtime_data
+    manager = runtime.connection_manager
+    discovery = runtime.discovery_manager
     connection = manager.get_connection("valve-a")
     await connection.async_set_persistent_connection_enabled(True)
     await connection.async_poll()
     await clock.drain()
     bluetooth_io.expire()
     other = await runtime_factory("other")
-    other_runtime = hass.data[DOMAIN][other.entry_id]
+    other_runtime = other.runtime_data
     valve = transport.valve()
     gate = valve.operations["disconnect"].block()
     identifier = er.async_get(hass).async_get_entity_id("binary_sensor", DOMAIN, "valve-a")
@@ -37,7 +37,7 @@ async def test_repeated_cancellation_releases_session_and_discovery(hass, runtim
             assert "valve-a" in discovery.devices
             assert len(bluetooth_io.advertisement_callbacks) == remaining_subscriptions
             assert len(bluetooth_io.unavailable_callbacks) == 1
-            assert hass.data[DOMAIN][other.entry_id] is other_runtime
+            assert other.runtime_data is other_runtime
     finally:
         gate.release.set()
         result = await clock.run(asyncio.gather(unload, return_exceptions=True))
@@ -49,7 +49,10 @@ async def test_repeated_cancellation_releases_session_and_discovery(hass, runtim
     assert discovery.devices == {}
     assert bluetooth_io.unavailable_callbacks == []
     assert len(bluetooth_io.advertisement_callbacks) * 2 == remaining_subscriptions
-    assert hass.data[DOMAIN] == {other.entry_id: other_runtime}
+    # HA drops entry.runtime_data only when an unload completes; this one was
+    # cancelled. Its managers are released (asserted above) and the stale
+    # object is replaced by the next setup.
+    assert other.runtime_data is other_runtime
     # HA retains an unavailable registry placeholder after unloading an enabled
     # entity. It must not look like a live valve or receive later updates.
     assert hass.states.get(identifier).state == "unavailable"

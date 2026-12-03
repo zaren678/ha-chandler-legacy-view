@@ -31,7 +31,6 @@ from .const import (
     CONF_REMOVE_OVERRIDE,
     CONF_WATCHDOG_TIMEOUT_MINUTES,
     CONF_CLOCK_SYNC_INTERVAL_HOURS,
-    DATA_DISCOVERY_MANAGER,
     DEFAULT_VALVE_PASSCODE,
     DOMAIN,
     MAX_PERSISTENT_POLL_INTERVAL_SECONDS,
@@ -134,11 +133,8 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
         updated_overrides = dict(existing_overrides)
         overrides_changed = False
 
-        discovery_manager = (
-            hass.data.get(DOMAIN, {})
-            .get(self._config_entry.entry_id, {})
-            .get(DATA_DISCOVERY_MANAGER)
-        )
+        runtime = getattr(self._config_entry, "runtime_data", None)
+        discovery_manager = runtime.discovery_manager if runtime is not None else None
 
         device_options: list[dict[str, str]] = []
         seen_addresses: set[str] = set()
