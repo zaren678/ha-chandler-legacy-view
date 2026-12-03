@@ -17,6 +17,10 @@ multiple valves by Bluetooth address.
 | Monitoring | Reads on demand every 15 minutes by default, supports manual refresh, and offers optional persistent monitoring with saved entry defaults and per-valve overrides. |
 | Configuration controls | Provides **Persistent connection**, **Persistent poll interval**, **Authentication lockout** where applicable, and a confirmed **Display off** setting on supported valves. |
 | Device metadata | Reports model, firmware, and available type/variant diagnostics without requiring YAML configuration. |
+| Valve error | A **Valve error** problem sensor turns on for any nonzero advertised error, including bit patterns the app would show as No Error, with the decoded text and raw code as attributes. |
+| Recovery watchdog | After the configurable **Recovery timeout** (35 minutes by default, never shorter than one polling period) without a validated reading, three refreshes are tried 30 seconds apart; **Recovery required** turns on only if all fail and clears on the next reading. **Last successful update** records each validated reading. Both stay available while the valve is unreachable. |
+| EVB019 clock | **Sync time** sets the valve clock to Home Assistant's local time, and a periodic check (every 6 hours by default) does so automatically when drift exceeds five minutes. **Last clock sync** records the last write. **Regeneration time** shows the scheduled cycle time. |
+| EVB019 settings and history | Optional, disabled-by-default diagnostics: eight regeneration step durations from Advanced Settings (read hourly) and lifetime/resettable gallons, regeneration counts, and 62-day graphs from Status and History (read every 6 hours). A valve is only read while one of these entities is enabled. Decoding follows the Water System app but has not yet been checked against a captured response. |
 
 Evb034 support follows the reviewed Legacy View protocol and has automated
 coverage across its conversion families and Clack variants. Physical C6.x
@@ -119,6 +123,29 @@ Home Assistant combines the device and entity labels when generating an ID.
 For example, a new **Battery** sensor on a device named **Backwashing Filter**
 gets `sensor.backwashing_filter_battery` with default naming and no area prefix.
 Existing entity IDs are retained, including IDs that repeat the device name.
+
+## Upgrading from the fork's 0.1.x releases
+
+Version 0.2.0 rebuilds the fork on this upstream code, keeping the fork's
+additions above under their original unique IDs, so their entity IDs and
+history carry over. Back up Home Assistant before installing it.
+
+- The fork's **Backwash/Regeneration State** and **Remaining** sensors and its
+  **Next Regeneration Step** button are replaced by upstream's **Current
+  cycle**, **Cycle time remaining**, **Valve moving**, and **Advance to next
+  cycle step**. Their states differ (`service`, `decompress`, `air_release`, …),
+  so update automations; see [examples/ui](examples/ui/README.md).
+  **Regenerate now** keeps its entity ID.
+- Saved per-valve persistent-connection choices are not migrated; set them
+  again on each valve. The recovery timeout and clock interval options carry
+  over.
+- The device page no longer shows firmware for valves that send only short
+  advertisements; the integration still uses the DeviceList firmware.
+- Retired entities show as "no longer provided" and can be deleted once no
+  automation uses them.
+
+Example automations for stuck-regeneration remediation and Bluetooth proxy
+recovery are in [examples](examples/README_TREATMENT_VALVE.md).
 
 ## Development
 
