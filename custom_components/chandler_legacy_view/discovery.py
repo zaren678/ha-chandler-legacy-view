@@ -164,6 +164,7 @@ class _ManufacturerClassification:
     water_status: int | None = None
     bypass_status: int | None = None
     valve_error: int | None = None
+    valve_error_raw: int | None = None
     valve_time_hours: int | None = None
     valve_time_minutes: int | None = None
     valve_type_full: int | None = None
@@ -422,6 +423,7 @@ def _parse_evb034_payload(
     valve_status = payload[2]
     _apply_valve_status(classification, valve_status)
     classification.valve_error = payload[3]
+    classification.valve_error_raw = payload[3]
     classification.valve_time_hours = payload[4]
     classification.valve_time_minutes = payload[5]
     classification.valve_type_full = payload[6]
@@ -460,6 +462,9 @@ def _parse_evb019_payload(
     _apply_valve_status(classification, valve_status)
     raw_valve_error = payload[3]
     classification.valve_error = _EVB019_VALVE_ERROR_MAP.get(raw_valve_error, 0)
+    # The app shows unknown nonzero bit patterns as No Error; keep the raw
+    # byte so the problem sensor can fail safe instead.
+    classification.valve_error_raw = raw_valve_error
     classification.valve_time_hours = payload[4]
     classification.valve_time_minutes = payload[5]
 
@@ -843,6 +848,7 @@ class ValveDiscoveryManager:
                 bypass_status=classification.bypass_status,
                 authentication_required=classification.authentication_required,
                 valve_error=classification.valve_error,
+                valve_error_raw=classification.valve_error_raw,
                 valve_time_hours=classification.valve_time_hours,
                 valve_time_minutes=classification.valve_time_minutes,
                 valve_type_full=classification.valve_type_full,

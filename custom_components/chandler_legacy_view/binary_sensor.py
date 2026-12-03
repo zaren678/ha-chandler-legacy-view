@@ -27,6 +27,7 @@ from .entity import (
     _valve_series_display,
     _water_status_display,
     format_firmware_version,
+    valve_error_active,
 )
 from .models import ValveAdvertisement
 
@@ -101,7 +102,9 @@ class ValvePresenceBinarySensor(ChandlerValveEntity, BinarySensorEntity):
                 attributes["bypass_status"] = bypass_display
         if self._advertisement.valve_error is not None:
             error_display = _valve_error_display(
-                self._advertisement.valve_error, is_clack_valve
+                self._advertisement.valve_error,
+                is_clack_valve,
+                self._advertisement.valve_error_raw,
             )
             if error_display is not None:
                 attributes["valve_error"] = error_display
@@ -231,6 +234,63 @@ class ValveSaltBinarySensor(ChandlerValveEntity, BinarySensorEntity):
         return attributes
 
 
+class ValveErrorBinarySensor(ChandlerValveEntity, BinarySensorEntity):
+    """Report any decoded or unknown raw valve error as a problem."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_name = "Valve error"
+
+    def __init__(self, advertisement: ValveAdvertisement) -> None:
+        super().__init__(advertisement)
+        self._attr_unique_id = f"{advertisement.address}_valve_error"
+        self._attr_available = True
+        self._update_from_advertisement(advertisement)
+
+    def _update_from_advertisement(self, advertisement: ValveAdvertisement) -> None:
+        """Update the problem state from the decoded and raw error values."""
+
+        self._attr_is_on = valve_error_active(
+            advertisement.valve_error, advertisement.valve_error_raw
+        )
+
+    def async_update_from_advertisement(self, advertisement: ValveAdvertisement) -> None:
+        """Store advertisement details and refresh the error state."""
+
+        super().async_update_from_advertisement(advertisement)
+        self._update_from_advertisement(advertisement)
+
+    @callback
+    def async_handle_bluetooth_update(
+        self, advertisement: ValveAdvertisement, change: ValveDiscoveryChange
+    ) -> None:
+        """Handle updates from the Bluetooth discovery manager."""
+
+        if change is ValveDiscoveryChange.UNAVAILABLE:
+            self._attr_available = False
+        else:
+            self.async_update_from_advertisement(advertisement)
+            self._attr_available = True
+        self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, int | str]:
+        """Expose the app's decoded text and the raw protocol values."""
+
+        attributes: dict[str, int | str] = {}
+        display = _valve_error_display(
+            self._advertisement.valve_error,
+            advertisement_is_clack_valve(self._advertisement),
+            self._advertisement.valve_error_raw,
+        )
+        if display is not None:
+            attributes["valve_error"] = display
+        if self._advertisement.valve_error is not None:
+            attributes["valve_error_code"] = self._advertisement.valve_error
+        if self._advertisement.valve_error_raw is not None:
+            attributes["valve_error_raw"] = self._advertisement.valve_error_raw
+        return attributes
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -278,6 +338,7 @@ async def async_setup_entry(
             "presence", lambda: ValvePresenceBinarySensor(advertisement)
         )
         _get_or_create("bypass", lambda: ValveBypassBinarySensor(advertisement))
+        _get_or_create("valve_error", lambda: ValveErrorBinarySensor(advertisement))
 
         if _can_report_low_salt(advertisement.name):
             _get_or_create("salt", lambda: ValveSaltBinarySensor(advertisement))

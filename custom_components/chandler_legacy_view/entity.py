@@ -39,6 +39,7 @@ _VALVE_ERROR_DISPLAY: dict[int, str] = {
     5: "Not seeing slots, high motor current",
     6: "Not seeing slots, no motor current",
     192: "Regen aborted, can't start a regen while on battery",
+    193: "Power debounced, if this happens frequently, check power supply",
 }
 
 _VALVE_TYPE_DISPLAY: dict[int, str] = {
@@ -128,14 +129,35 @@ def _can_report_low_salt(advertised_name: str | None) -> bool:
     return normalized_name in _LOW_SALT_CAPABLE_NAMES
 
 
-def _valve_error_display(error_code: int | None, is_clack_valve: bool) -> str | None:
-    """Return the display string for a valve error enumeration value."""
+def _valve_error_display(
+    error_code: int | None, is_clack_valve: bool, raw_code: int | None = None
+) -> str | None:
+    """Return the display string for a valve error enumeration value.
 
+    A nonzero raw byte that the app decodes as No Error is reported as an
+    unknown error instead, so automations do not miss it.
+    """
+
+    if raw_code not in (None, 0) and error_code in (None, 0):
+        return f"Unknown valve error (raw code {raw_code})"
     if error_code is None:
         return None
     if error_code == _VALVE_ERROR_TIMEOUT_CODE:
         return "Drive 1 motor timeout error" if is_clack_valve else "TWEDO motor timeout error"
-    return _VALVE_ERROR_DISPLAY.get(error_code)
+    display = _VALVE_ERROR_DISPLAY.get(error_code)
+    if display is None and error_code != 0:
+        return f"Unknown valve error (code {error_code})"
+    return display
+
+
+def valve_error_active(error_code: int | None, raw_code: int | None) -> bool | None:
+    """Return whether the decoded or raw advertisement value reports an error."""
+
+    if raw_code is not None:
+        return raw_code != 0
+    if error_code is None:
+        return None
+    return error_code != 0
 
 
 def _valve_type_display(valve_type: int | None) -> str | None:
