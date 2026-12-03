@@ -104,10 +104,34 @@ are not joined together. Recovery on the C4.40 valves reported in issue #52
 still needs live validation; simulated Bluetooth checks establish the callback
 behavior, not the affected hardware's delivery pattern.
 
+## History database and diagnostics
+
+Home Assistant's recorder keeps entity history. To limit its growth, the
+**Presence** sensor's fast-changing attributes (`rssi`, `connection_counter`,
+`valve_time_hours`, and `valve_time_minutes`) and the History sensors' 62-entry
+graph lists are shown on the live entity but not recorded. To keep an entire
+entity out of history, exclude it in `configuration.yaml`; for example:
+
+```yaml
+recorder:
+  exclude:
+    entities:
+      - binary_sensor.metered_softener_presence
+```
+
+For a bug report, open **Settings → Devices & Services → Chandler Legacy
+View**, then choose **Download diagnostics** from the menu. The file describes
+each valve's advertisement, connection, readings, and recovery state. Passcodes
+are redacted, valve addresses are replaced with `valve_1`, `valve_2`, and so
+on, and serial numbers are left out. Review the file before attaching it to a
+public issue anyway.
+
 ## Installation
 
 Requires Home Assistant 2026.8.0 or later for config-entry-scoped device registry
-lookups and parent-device links by registry ID.
+lookups and parent-device links by registry ID. Each valve must be within range
+of a connectable Bluetooth adapter set up in Home Assistant, or of an ESPHome
+Bluetooth proxy with active connections enabled.
 
 1. Copy the `custom_components/chandler_legacy_view` directory into your Home
    Assistant `custom_components` folder.
@@ -125,6 +149,20 @@ Home Assistant combines the device and entity labels when generating an ID.
 For example, a new **Battery** sensor on a device named **Backwashing Filter**
 gets `sensor.backwashing_filter_battery` with default naming and no area prefix.
 Existing entity IDs are retained, including IDs that repeat the device name.
+
+## Removing a valve or the integration
+
+Removal changes no valve settings; only Home Assistant's records and
+connections are affected.
+
+- **A replaced or retired valve:** restart Home Assistant, then delete the old
+  valve's device from its device page. Home Assistant refuses to delete a valve
+  the integration has heard since it started, because that valve's entities are
+  still live.
+- **The whole integration:** open **Settings → Devices & Services → Chandler
+  Legacy View**, choose **Delete** from the entry's menu, then remove the
+  `custom_components/chandler_legacy_view` directory and restart Home
+  Assistant.
 
 ## Upgrading from the fork's 0.1.x releases
 
