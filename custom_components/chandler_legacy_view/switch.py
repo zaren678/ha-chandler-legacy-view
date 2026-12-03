@@ -5,15 +5,20 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .connection import ValveConnection, ValveConnectionManager
 from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import ChandlerValveEntity
 from .models import ValveAdvertisement
 from .runtime import ChandlerConfigEntry
+
+# Each valve connection already serializes its own Bluetooth commands. A
+# platform-wide limit would make a slow command on one valve delay commands
+# to the others.
+PARALLEL_UPDATES = 0
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -205,7 +210,7 @@ class ValveDisplayOffSwitch(ChandlerValveEntity, SwitchEntity):
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ChandlerConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up configuration switches for Chandler valves."""
 

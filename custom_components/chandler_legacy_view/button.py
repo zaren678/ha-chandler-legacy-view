@@ -2,7 +2,7 @@
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .connection import ValveConnection
 from .connection_entity import (
@@ -15,6 +15,11 @@ from .cycle_entity import ValveCycleEntity, async_add_cycle_entities
 from .maintenance import ValveMaintenance
 from .models import ValveAdvertisement
 from .runtime import ChandlerConfigEntry
+
+# Each valve connection already serializes its own Bluetooth commands. A
+# platform-wide limit would make a slow command on one valve delay commands
+# to the others.
+PARALLEL_UPDATES = 0
 
 
 class ValveCycleButton(ValveCycleEntity, ButtonEntity):
@@ -97,7 +102,7 @@ class ValveSyncTimeButton(ValveConnectionEntity, ButtonEntity):
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ChandlerConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: ChandlerConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     """Register supported operation buttons on each valve device."""
     async_add_cycle_entities(

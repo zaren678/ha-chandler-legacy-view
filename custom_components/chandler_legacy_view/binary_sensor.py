@@ -10,7 +10,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .connection import ValveConnection
 from .connection_entity import ValveConnectionEntity, async_add_connection_entities
@@ -34,12 +34,22 @@ from .maintenance import RECOVERY_REFRESH_ATTEMPTS, ValveMaintenance
 from .models import ValveAdvertisement
 from .runtime import ChandlerConfigEntry
 
+# Entities are pushed by discovery and connection updates; none polls, so
+# there is no update for Home Assistant to limit.
+PARALLEL_UPDATES = 0
+
 
 class ValvePresenceBinarySensor(ChandlerValveEntity, BinarySensorEntity):
     """Represent the presence of a water system valve detected via Bluetooth."""
 
     _attr_device_class = BinarySensorDeviceClass.PRESENCE
     _attr_name = "Presence"
+    # These follow the valve clock, signal strength, and session counter, so
+    # most advertisements change them. Recording them would store another
+    # attribute set in the history database each minute for every valve.
+    _unrecorded_attributes = frozenset(
+        {"rssi", "connection_counter", "valve_time_hours", "valve_time_minutes"}
+    )
 
     def __init__(self, advertisement: ValveAdvertisement) -> None:
         super().__init__(advertisement)
@@ -340,7 +350,7 @@ class ValveRecoveryRequiredBinarySensor(ValveConnectionEntity, BinarySensorEntit
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ChandlerConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up valve presence binary sensors from a config entry."""
 

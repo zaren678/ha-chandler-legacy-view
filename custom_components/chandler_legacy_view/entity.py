@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from homeassistant.helpers.entity import DeviceInfo, Entity
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
+from homeassistant.helpers.entity import Entity
 
 from .const import (
     DEFAULT_FRIENDLY_NAME,
@@ -263,6 +264,7 @@ class ChandlerValveEntity(Entity):
 
         info = DeviceInfo(
             identifiers={(DOMAIN, self._advertisement.address)},
+            connections={(CONNECTION_BLUETOOTH, self._advertisement.address)},
             name=friendly_name_from_advertised_name(self._advertisement.name),
             manufacturer=DEFAULT_MANUFACTURER,
             model=self._advertisement.model,

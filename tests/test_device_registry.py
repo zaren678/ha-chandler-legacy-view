@@ -84,3 +84,14 @@ async def test_device_list_updates_and_clears_only_owning_record(hass, devices, 
         await clock.advance(31)
     assert len(valve.clients) == 2
     assert all(not client.is_connected for client in valve.clients)
+
+
+async def test_valve_device_records_its_bluetooth_address(hass, runtime_factory, bluetooth_io):
+    # Home Assistant shows registry connections on the device page, so users
+    # can tell which physical valve a device entry is without opening logs.
+    entry = await runtime_factory()
+    bluetooth_io.advertise("AA:BB:CC:DD:EE:01")
+    await hass.async_block_till_done()
+    [valve] = [device for device in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+               if (DOMAIN, "AA:BB:CC:DD:EE:01") in device.identifiers]
+    assert valve.connections == {(dr.CONNECTION_BLUETOOTH, "AA:BB:CC:DD:EE:01")}

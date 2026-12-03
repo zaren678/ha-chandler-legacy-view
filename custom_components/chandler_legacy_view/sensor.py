@@ -21,7 +21,7 @@ from homeassistant.const import (
 # Preserve the valve hardness unit as grains per gallon in HA's sensor state.
 WATER_HARDNESS_GRAINS_PER_GALLON = "grains_per_gallon"
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .connection import ValveConnection, ValveConnectionManager
@@ -37,6 +37,10 @@ from .extended import ExtendedReading, ValveExtendedData, ValveExtendedState
 from .maintenance import ValveMaintenance
 from .models import ValveAdvertisement, ValveCapabilities, ValveDashboardData
 from .runtime import ChandlerConfigEntry
+
+# Entities are pushed by discovery and connection updates; none polls, so
+# there is no update for Home Assistant to limit.
+PARALLEL_UPDATES = 0
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -509,7 +513,7 @@ class ValveLastClockSyncSensor(ValveConnectionEntity, SensorEntity):
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ChandlerConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up dashboard-driven sensors for Chandler valves."""
 
