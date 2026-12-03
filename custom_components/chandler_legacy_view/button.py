@@ -6,6 +6,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .connection import ValveConnection
+from .connection_entity import ValveConnectionEntity, async_add_connection_entities
 from .cycle import CycleAction, supports_soak
 from .cycle_entity import ValveCycleEntity, async_add_cycle_entities
 from .models import ValveAdvertisement
@@ -50,6 +51,18 @@ class ValveCycleButton(ValveCycleEntity, ButtonEntity):
         await self._connection.async_cycle_action(self._action)
 
 
+class ValveRefreshButton(ValveConnectionEntity, ButtonEntity):
+    """Request an immediate, validated Dashboard read."""
+
+    def __init__(self, advertisement: ValveAdvertisement, connection: ValveConnection) -> None:
+        """Keep the fork's unique ID so existing automations still resolve."""
+        super().__init__(advertisement, connection, "refresh_now", "Refresh now")
+
+    async def async_press(self) -> None:
+        """Refresh now, propagating unavailable, lockout, and read errors."""
+        await self._connection.async_refresh()
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
@@ -59,4 +72,8 @@ async def async_setup_entry(
         lambda advertisement, connection: [
             ValveCycleButton(advertisement, connection, action) for action in CycleAction
         ],
+    )
+    async_add_connection_entities(
+        hass, entry, async_add_entities,
+        lambda advertisement, connection: [ValveRefreshButton(advertisement, connection)],
     )
