@@ -57,7 +57,11 @@
           "on_demand_poll_interval": "Default on-demand interval (minutes)",
           "device_on_demand_interval": "Override on-demand interval (minutes)",
           "inherit_on_demand_interval": "Use integration default for on-demand interval",
+          "watchdog_timeout_minutes": "Recovery timeout (minutes)",
           "remove_override": "Remove override"
+        },
+        "data_description": {
+          "watchdog_timeout_minutes": "How long a valve can go without a successful reading before the integration retries three times and then turns on its Recovery required sensor (20–1440)."
         }
       }
     },

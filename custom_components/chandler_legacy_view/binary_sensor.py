@@ -9,10 +9,13 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DATA_DISCOVERY_DEVICE_ID, DATA_DISCOVERY_MANAGER, DOMAIN
+from .connection import ValveConnection
+from .connection_entity import ValveConnectionEntity, async_add_connection_entities
+from .const import DATA_DISCOVERY_DEVICE_ID, DATA_DISCOVERY_MANAGER, DATA_MAINTENANCE, DOMAIN
 from .cycle_entity import ValveCycleBinarySensor, async_add_cycle_entities
 from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import (
@@ -29,6 +32,7 @@ from .entity import (
     format_firmware_version,
     valve_error_active,
 )
+from .maintenance import RECOVERY_REFRESH_ATTEMPTS, ValveMaintenance
 from .models import ValveAdvertisement
 
 
@@ -291,6 +295,49 @@ class ValveErrorBinarySensor(ChandlerValveEntity, BinarySensorEntity):
         return attributes
 
 
+class ValveRecoveryRequiredBinarySensor(ValveConnectionEntity, BinarySensorEntity):
+    """Turn on when the watchdog's own refresh attempts could not reach the valve.
+
+    It stays available while the valve is out of range, because that is when
+    an automation needs it to restart a Bluetooth proxy or the valve.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, advertisement: ValveAdvertisement, connection: ValveConnection,
+        maintenance: ValveMaintenance,
+    ) -> None:
+        """Keep the fork's unique ID so existing automations still resolve."""
+        super().__init__(advertisement, connection, "recovery_required", "Recovery required")
+        self._maintenance = maintenance
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return self._maintenance.state(self._connection).recovery_required
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, int | str]:
+        attributes: dict[str, int | str] = {
+            "watchdog_timeout_minutes": int(
+                self._maintenance.watchdog_timeout.total_seconds() // 60
+            ),
+            "recovery_refresh_attempts": RECOVERY_REFRESH_ATTEMPTS,
+        }
+        if (last_success := self._connection.last_success) is not None:
+            attributes["last_successful_update"] = last_success.isoformat()
+        return attributes
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._maintenance.add_listener(self._connection, self._publish))
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -308,6 +355,11 @@ async def async_setup_entry(
         ],
     )
     entry_data = hass.data[DOMAIN][entry.entry_id]
+    maintenance: ValveMaintenance = entry_data[DATA_MAINTENANCE]
+    async_add_connection_entities(
+        hass, entry, async_add_entities,
+        lambda adv, conn: [ValveRecoveryRequiredBinarySensor(adv, conn, maintenance)],
+    )
     manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]
     entities: dict[str, dict[str, ChandlerValveEntity]] = {}
 

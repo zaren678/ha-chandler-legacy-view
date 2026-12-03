@@ -56,8 +56,14 @@ async def test_all_platforms_publish_loss_and_recovery(hass, runtime_factory, bl
         bluetooth_io.expire("softener")
         await hass.async_block_till_done()
         # The interval number saves local options and remains usable offline.
-        assert all(hass.states.get(record.entity_id).state == "unavailable" for record in softener if record.domain != "number")
-        assert all(hass.states.get(record.entity_id).state != "unavailable" for record in softener if record.domain == "number")
+        # The watchdog diagnostics report on the loss itself: Recovery
+        # required must be able to turn on while the valve is unreachable.
+        def stays_available(record):
+            return record.domain == "number" or record.unique_id.endswith(
+                ("_recovery_required", "_last_successful_update")
+            )
+        assert all(hass.states.get(record.entity_id).state == "unavailable" for record in softener if not stays_available(record))
+        assert all(hass.states.get(record.entity_id).state != "unavailable" for record in softener if stays_available(record))
         assert all(
             (hass.states.get(record.entity_id).state == "unavailable") == (record.entity_id in idle_advance)
             for record in water_filter

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import logging
 
 from homeassistant.components.sensor import (
@@ -12,6 +13,7 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
+    EntityCategory,
     UnitOfTime,
     UnitOfVolume,
     UnitOfVolumeFlowRate,
@@ -30,6 +32,7 @@ from .const import (
     DOMAIN,
 )
 from .connection import ValveConnection, ValveConnectionManager
+from .connection_entity import ValveConnectionEntity, async_add_connection_entities
 from .cycle_entity import ValveCurrentCycleSensor, ValveCycleTimeSensor, async_add_cycle_entities
 from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import ChandlerValveEntity
@@ -439,6 +442,35 @@ class ValvePeakFlowTodaySensor(ValveDashboardSensor):
         return dashboard.peak_flow
 
 
+class ValveLastSuccessfulUpdateSensor(ValveConnectionEntity, SensorEntity):
+    """Record when the valve last returned a validated Dashboard reading.
+
+    It stays available while the valve is out of range, so troubleshooting
+    shows how long readings have been missing.
+    """
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, advertisement: ValveAdvertisement, connection: ValveConnection) -> None:
+        """Keep the fork's unique ID so existing history continues."""
+        super().__init__(
+            advertisement, connection, "last_successful_update", "Last successful update"
+        )
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self._connection.last_success
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._connection.add_dashboard_listener(self._publish))
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -449,6 +481,10 @@ async def async_setup_entry(
     async_add_cycle_entities(
         hass, entry, async_add_entities,
         lambda adv, conn: [ValveCurrentCycleSensor(adv, conn), ValveCycleTimeSensor(adv, conn)],
+    )
+    async_add_connection_entities(
+        hass, entry, async_add_entities,
+        lambda adv, conn: [ValveLastSuccessfulUpdateSensor(adv, conn)],
     )
     entry_data = hass.data[DOMAIN][entry.entry_id]
     discovery_manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]

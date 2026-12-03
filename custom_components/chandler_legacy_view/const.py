@@ -13,6 +13,7 @@ CONF_DEVICE_ADDRESS: Final = "device_address"
 CONF_DEVICE_PASSCODE: Final = "device_passcode"
 CONF_DEVICE_PASSCODES: Final = "device_passcodes"
 CONF_REMOVE_OVERRIDE: Final = "remove_override"
+CONF_WATCHDOG_TIMEOUT_MINUTES: Final = "watchdog_timeout_minutes"
 
 DEFAULT_VALVE_PASSCODE: Final = "1234"
 
@@ -34,6 +35,7 @@ MAX_PERSISTENT_POLL_INTERVAL_SECONDS: Final = 300.0
 DATA_DISCOVERY_MANAGER: Final = "discovery_manager"
 DATA_CONNECTION_MANAGER: Final = "connection_manager"
 DATA_DISCOVERY_DEVICE_ID: Final = "discovery_device_id"
+DATA_MAINTENANCE: Final = "maintenance"
 
 # Polling configuration for on-demand Bluetooth connections
 CONNECTION_POLL_INTERVAL: Final = timedelta(minutes=15)

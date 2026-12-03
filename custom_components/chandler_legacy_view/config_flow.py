@@ -29,6 +29,7 @@ from .const import (
     CONF_DEVICE_PASSCODE,
     CONF_DEVICE_PASSCODES,
     CONF_REMOVE_OVERRIDE,
+    CONF_WATCHDOG_TIMEOUT_MINUTES,
     DATA_DISCOVERY_MANAGER,
     DEFAULT_VALVE_PASSCODE,
     DOMAIN,
@@ -36,6 +37,11 @@ from .const import (
     MIN_PERSISTENT_POLL_INTERVAL_SECONDS,
 )
 from .entity import friendly_name_from_advertised_name
+from .maintenance import (
+    MAX_WATCHDOG_TIMEOUT_MINUTES,
+    MIN_WATCHDOG_TIMEOUT_MINUTES,
+    normalize_watchdog_timeout_minutes,
+)
 from .preferences import (
     PERSISTENT_INTERVAL, VALVE_PREFERENCES, INHERIT_PERSISTENT_INTERVAL,
     default_interval, persistent_interval, valve_preferences,
@@ -154,6 +160,10 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
 
         if user_input is not None:
             updated_options = dict(self._config_entry.options)
+            if CONF_WATCHDOG_TIMEOUT_MINUTES in user_input:
+                updated_options[CONF_WATCHDOG_TIMEOUT_MINUTES] = normalize_watchdog_timeout_minutes(
+                    user_input[CONF_WATCHDOG_TIMEOUT_MINUTES]
+                )
             if PERSISTENT_INTERVAL in user_input:
                 try:
                     updated_options[PERSISTENT_INTERVAL] = persistent_interval(user_input[PERSISTENT_INTERVAL])
@@ -256,6 +266,17 @@ class ChandlerLegacyViewOptionsFlowHandler(config_entries.OptionsFlow):
                     min=MIN_PERSISTENT_POLL_INTERVAL_SECONDS,
                     max=MAX_PERSISTENT_POLL_INTERVAL_SECONDS,
                     step=1, unit_of_measurement="s", mode=NumberSelectorMode.BOX,
+                )
+            ),
+            vol.Optional(
+                CONF_WATCHDOG_TIMEOUT_MINUTES,
+                default=normalize_watchdog_timeout_minutes(
+                    self._config_entry.options.get(CONF_WATCHDOG_TIMEOUT_MINUTES)
+                ),
+            ): NumberSelector(
+                NumberSelectorConfig(
+                    min=MIN_WATCHDOG_TIMEOUT_MINUTES, max=MAX_WATCHDOG_TIMEOUT_MINUTES,
+                    step=5, unit_of_measurement="min", mode=NumberSelectorMode.BOX,
                 )
             ),
             vol.Optional(

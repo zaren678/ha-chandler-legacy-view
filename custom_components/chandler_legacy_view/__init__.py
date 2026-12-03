@@ -19,6 +19,7 @@ from .const import (
     DATA_BLUETOOTH_OWNERS,
     DATA_DISCOVERY_DEVICE_ID,
     DATA_DISCOVERY_MANAGER,
+    DATA_MAINTENANCE,
     DEFAULT_MANUFACTURER,
     DEFAULT_VALVE_PASSCODE,
     DISCOVERY_DEVICE_MODEL,
@@ -29,6 +30,7 @@ from .const import (
 )
 from .connection import ValveConnectionManager
 from .discovery import ValveDiscoveryManager
+from .maintenance import ValveMaintenance
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,10 +88,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     connection_manager = ValveConnectionManager(hass, entry, discovery_manager)
     await connection_manager.async_setup()
 
+    maintenance = ValveMaintenance(hass, entry, connection_manager)
+    maintenance.async_setup()
+
     hass.data[DOMAIN][entry.entry_id] = {
         DATA_DISCOVERY_DEVICE_ID: discovery_device.id,
         DATA_DISCOVERY_MANAGER: discovery_manager,
         DATA_CONNECTION_MANAGER: connection_manager,
+        DATA_MAINTENANCE: maintenance,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -147,6 +153,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data[DOMAIN].get(entry.entry_id)
     try:
         if data is not None:
+            await data[DATA_MAINTENANCE].async_unload()
             try:
                 if not await data[DATA_CONNECTION_MANAGER].async_unload():
                     # Logical unload can finish with the external owner in
