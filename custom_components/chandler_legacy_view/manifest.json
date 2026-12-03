@@ -1,15 +1,53 @@
 {
   "domain": "chandler_legacy_view",
   "name": "Chandler Legacy View",
-  "version": "0.1.17",
+  "bluetooth": [
+    {
+      "local_name": "CS_*"
+    },
+    {
+      "local_name": "Cs_*"
+    },
+    {
+      "local_name": "cS_*"
+    },
+    {
+      "local_name": "cs_*"
+    },
+    {
+      "local_name": "C2_*"
+    },
+    {
+      "local_name": "c2_*"
+    },
+    {
+      "local_name": "CL_*"
+    },
+    {
+      "local_name": "Cl_*"
+    },
+    {
+      "local_name": "cL_*"
+    },
+    {
+      "local_name": "cl_*"
+    }
+  ],
+  "categories": [
+    "water.water_treatment"
+  ],
+  "codeowners": [
+    "@sharwell"
+  ],
   "config_flow": true,
+  "dependencies": [
+    "bluetooth"
+  ],
   "documentation": "https://github.com/sharwell/ha-chandler-legacy-view",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
   "issue_tracker": "https://github.com/sharwell/ha-chandler-legacy-view/issues",
   "requirements": [],
-  "dependencies": ["bluetooth"],
-  "codeowners": ["@sharwell"],
-  "iot_class": "local_push",
-  "integration_type": "hub",
-  "icon": "custom_components/chandler_legacy_view/icon.png",
-  "loggers": ["custom_components.chandler_legacy_view"]
+  "single_config_entry": true,
+  "version": "0.2.0"
 }

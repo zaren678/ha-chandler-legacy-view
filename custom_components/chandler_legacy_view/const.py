@@ -12,11 +12,9 @@ CONF_DEFAULT_PASSCODE: Final = "default_passcode"
 CONF_DEVICE_ADDRESS: Final = "device_address"
 CONF_DEVICE_PASSCODE: Final = "device_passcode"
 CONF_DEVICE_PASSCODES: Final = "device_passcodes"
-CONF_DEVICE_POLL_INTERVALS: Final = "device_poll_intervals"
-CONF_DEVICE_PERSISTENT_CONNECTIONS: Final = "device_persistent_connections"
 CONF_REMOVE_OVERRIDE: Final = "remove_override"
-CONF_CLOCK_SYNC_INTERVAL_HOURS: Final = "clock_sync_interval_hours"
 CONF_WATCHDOG_TIMEOUT_MINUTES: Final = "watchdog_timeout_minutes"
+CONF_CLOCK_SYNC_INTERVAL_HOURS: Final = "clock_sync_interval_hours"
 
 DEFAULT_VALVE_PASSCODE: Final = "1234"
 
@@ -30,19 +28,25 @@ PLATFORMS: Final[list[Platform]] = [
 ]
 
 # Persistent connection configuration
-# EVB019 closes an authenticated BLE connection after roughly five idle seconds.
-DEFAULT_PERSISTENT_POLL_INTERVAL_SECONDS: Final = 4.0
+DEFAULT_PERSISTENT_POLL_INTERVAL_SECONDS: Final = 10.0
 MIN_PERSISTENT_POLL_INTERVAL_SECONDS: Final = 1.0
-MAX_PERSISTENT_POLL_INTERVAL_SECONDS: Final = 4.0
+MAX_PERSISTENT_POLL_INTERVAL_SECONDS: Final = 300.0
 
-# Storage keys used inside ``hass.data``
-DATA_DISCOVERY_MANAGER: Final = "discovery_manager"
-DATA_CONNECTION_MANAGER: Final = "connection_manager"
+# Per-entry managers live on entry.runtime_data (see runtime.py).
 
 # Polling configuration for on-demand Bluetooth connections
 CONNECTION_POLL_INTERVAL: Final = timedelta(minutes=15)
 CONNECTION_MIN_RETRY_INTERVAL: Final = timedelta(seconds=30)
 CONNECTION_TIMEOUT_SECONDS: Final = 20
+BLE_OPERATION_TIMEOUT_SECONDS: Final = 10
+POLL_EXCHANGE_TIMEOUT_SECONDS: Final = 60
+PERSISTENT_EXCHANGE_TIMEOUT_SECONDS: Final = 30
+# Connect (20), exchange (60), request unsubscribe (5), reset/stream close (5),
+# and disconnect (30) are independent bounded waits. Expiry uses their sum.
+CONNECTION_ATTEMPT_BUDGET_SECONDS: Final = 120
+CONNECTION_TEARDOWN_BUDGET_SECONDS: Final = 45
+# Separate from entry runtimes: an unconfirmed old owner survives unload.
+DATA_BLUETOOTH_OWNERS: Final = f"{DOMAIN}_bluetooth_owners"
 
 # Default presentation details for discovered devices
 DEFAULT_FRIENDLY_NAME: Final = "Treatment Valve"

@@ -1,272 +1,124 @@
-"""Button platform for Chandler Legacy water system valves."""
+"""Regeneration and backwash action buttons for Chandler valves."""
 
-from __future__ import annotations
-
-import logging
-
-from homeassistant.components.bluetooth import BluetoothChange
 from homeassistant.components.button import ButtonEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DATA_CONNECTION_MANAGER, DATA_DISCOVERY_MANAGER, DOMAIN
-from .connection import ValveCommandError, ValveConnection, ValveConnectionManager
-from .discovery import BLUETOOTH_LOST_CHANGES, ValveDiscoveryManager
-from .entity import ChandlerValveEntity
-from .models import ValveAdvertisement, ValveDashboardData
-from .regeneration import regeneration_is_active
+from .connection import ValveConnection
+from .connection_entity import (
+    ValveConnectionEntity,
+    async_add_connection_entities,
+    is_confirmed_evb019,
+)
+from .cycle import CycleAction, supports_soak
+from .cycle_entity import ValveCycleEntity, async_add_cycle_entities
+from .maintenance import ValveMaintenance
+from .models import ValveAdvertisement
+from .runtime import ChandlerConfigEntry
 
-_LOGGER = logging.getLogger(__name__)
-
-
-class ValveRegenerationButton(ChandlerValveEntity, ButtonEntity):
-    """Start regeneration or advance an active regeneration step."""
-
-    def __init__(
-        self,
-        advertisement: ValveAdvertisement,
-        connection: ValveConnection,
-        *,
-        advance_current_cycle: bool,
-    ) -> None:
-        super().__init__(advertisement)
-        self._connection = connection
-        self._advance_current_cycle = advance_current_cycle
-        self._bluetooth_available = True
-        self._dashboard: ValveDashboardData | None = connection.dashboard_data
-        suffix = "next_regeneration_step" if advance_current_cycle else "regenerate_now"
-        self._label = (
-            "Next Regeneration Step" if advance_current_cycle else "Regenerate Now"
-        )
-        self._attr_unique_id = f"{advertisement.address}_{suffix}"
-        self._attr_name = f"{self._attr_name} {self._label}"
-        self._remove_dashboard_listener: CALLBACK_TYPE | None = (
-            connection.add_dashboard_listener(self._handle_dashboard_update)
-        )
-        self._update_available()
-
-    def _update_available(self) -> None:
-        dashboard = self._dashboard
-        if not self._bluetooth_available or dashboard is None:
-            self._attr_available = False
-            return
-
-        cycle_active = regeneration_is_active(
-            dashboard.regen_active,
-            dashboard.prefill_soak_mode,
-        )
-        self._attr_available = (
-            cycle_active if self._advance_current_cycle else not cycle_active
-        )
-
-    @callback
-    def _handle_dashboard_update(
-        self, dashboard: ValveDashboardData | None
-    ) -> None:
-        self._dashboard = dashboard
-        self._update_available()
-        if self.hass is not None:
-            self.async_write_ha_state()
-
-    def async_update_from_advertisement(
-        self, advertisement: ValveAdvertisement
-    ) -> None:
-        """Store updated discovery data without losing the action name."""
-
-        super().async_update_from_advertisement(advertisement)
-        self._attr_name = f"{self._attr_name} {self._label}"
-
-    @callback
-    def async_handle_bluetooth_update(
-        self, advertisement: ValveAdvertisement, change: BluetoothChange
-    ) -> None:
-        """Handle Bluetooth discovery updates for the valve."""
-
-        self._bluetooth_available = change not in BLUETOOTH_LOST_CHANGES
-        if self._bluetooth_available:
-            self.async_update_from_advertisement(advertisement)
-        self._update_available()
-        if self.hass is not None:
-            self.async_write_ha_state()
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Clean up the dashboard listener."""
-
-        await super().async_will_remove_from_hass()
-        if self._remove_dashboard_listener is not None:
-            self._remove_dashboard_listener()
-            self._remove_dashboard_listener = None
-
-    async def async_press(self) -> None:
-        """Send the guarded regeneration command."""
-
-        try:
-            await self._connection.async_regenerate(
-                advance_current_cycle=self._advance_current_cycle
-            )
-        except ValveCommandError as exc:
-            raise HomeAssistantError(str(exc)) from exc
+# Each valve connection already serializes its own Bluetooth commands. A
+# platform-wide limit would make a slow command on one valve delay commands
+# to the others.
+PARALLEL_UPDATES = 0
 
 
-class ValveRefreshButton(ChandlerValveEntity, ButtonEntity):
-    """Immediately refresh authenticated valve dashboard data."""
+class ValveCycleButton(ValveCycleEntity, ButtonEntity):
+    """Submit exactly one identified cycle action when pressed."""
 
     def __init__(
-        self, advertisement: ValveAdvertisement, connection: ValveConnection
+        self, advertisement: ValveAdvertisement, connection: ValveConnection, action: CycleAction
     ) -> None:
-        super().__init__(advertisement)
-        self._connection = connection
-        self._label = "Refresh Now"
-        self._attr_unique_id = f"{advertisement.address}_refresh_now"
-        self._attr_name = f"{self._attr_name} {self._label}"
-        self._attr_available = True
+        """Bind a start, advance, or next-scheduled-time action to the valve."""
+        super().__init__(advertisement, connection, action.value, "Advance to next cycle step")
+        self._action = action
 
-    def async_update_from_advertisement(
-        self, advertisement: ValveAdvertisement
-    ) -> None:
-        """Store updated discovery data without losing the action name."""
+    @property
+    def name(self) -> str:
+        """Use the program's Regenerate or Backwash wording for start and schedule."""
+        if self._action is CycleAction.ADVANCE:
+            return self._attr_name
+        verb = "Regenerate" if supports_soak(self._connection.entity_capabilities) else "Backwash"
+        suffix = "now" if self._action is CycleAction.START else "at next scheduled time"
+        return f"{verb} {suffix}"
 
-        super().async_update_from_advertisement(advertisement)
-        self._attr_name = f"{self._attr_name} {self._label}"
+    @property
+    def supported(self) -> bool:
+        """Keep the button limited to applicable valve programs."""
+        return super().supported and self._connection.cycle_action_supported(self._action)
 
-    @callback
-    def async_handle_bluetooth_update(
-        self, advertisement: ValveAdvertisement, change: BluetoothChange
-    ) -> None:
-        """Handle Bluetooth discovery updates for the valve."""
+    @property
+    def available(self) -> bool:
+        """Show eligibility from the last confirmed cycle, pending a fresh check."""
+        return self.supported and self._connection.cycle_action_available(self._action)
 
-        self._attr_available = change not in BLUETOOTH_LOST_CHANGES
-        if self._attr_available:
-            self.async_update_from_advertisement(advertisement)
-        if self.hass is not None:
-            self.async_write_ha_state()
+    async def async_added_to_hass(self) -> None:
+        """Refresh button availability when authentication lockout changes."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self._connection.add_authentication_listener(self._publish))
 
     async def async_press(self) -> None:
-        """Refresh dashboard data immediately."""
-
-        try:
-            await self._connection.async_refresh_now()
-        except ValveCommandError as exc:
-            raise HomeAssistantError(str(exc)) from exc
+        """Send the button's action, propagating rejection or exchange errors."""
+        await self._connection.async_cycle_action(self._action)
 
 
-class ValveSyncTimeButton(ChandlerValveEntity, ButtonEntity):
-    """Synchronize the valve clock with Home Assistant's local time."""
+class ValveRefreshButton(ValveConnectionEntity, ButtonEntity):
+    """Request an immediate, validated Dashboard read."""
+
+    def __init__(self, advertisement: ValveAdvertisement, connection: ValveConnection) -> None:
+        """Keep the fork's unique ID so existing automations still resolve."""
+        super().__init__(advertisement, connection, "refresh_now", "Refresh now")
+
+    async def async_press(self) -> None:
+        """Refresh now, propagating unavailable, lockout, and read errors."""
+        await self._connection.async_refresh()
+
+
+class ValveSyncTimeButton(ValveConnectionEntity, ButtonEntity):
+    """Set an EVB019 valve's clock to Home Assistant's local time."""
 
     def __init__(
-        self, advertisement: ValveAdvertisement, connection: ValveConnection
+        self, advertisement: ValveAdvertisement, connection: ValveConnection,
+        maintenance: ValveMaintenance,
     ) -> None:
-        super().__init__(advertisement)
-        self._connection = connection
-        self._label = "Sync Time"
-        self._attr_unique_id = f"{advertisement.address}_sync_time"
-        self._attr_name = f"{self._attr_name} {self._label}"
-        self._attr_available = advertisement.model in (None, "Evb019")
+        """Keep the fork's unique ID so existing automations still resolve."""
+        super().__init__(advertisement, connection, "sync_time", "Sync time")
+        self._maintenance = maintenance
 
-    def async_update_from_advertisement(
-        self, advertisement: ValveAdvertisement
-    ) -> None:
-        """Store updated discovery data without losing the action name."""
+    @property
+    def supported(self) -> bool:
+        return is_confirmed_evb019(self._connection)
 
-        super().async_update_from_advertisement(advertisement)
-        self._attr_name = f"{self._attr_name} {self._label}"
+    @property
+    def available(self) -> bool:
+        return super().available and not self._connection.authentication_lockout
 
-    @callback
-    def async_handle_bluetooth_update(
-        self, advertisement: ValveAdvertisement, change: BluetoothChange
-    ) -> None:
-        """Handle Bluetooth discovery updates for the valve."""
-
-        self._attr_available = (
-            change not in BLUETOOTH_LOST_CHANGES
-            and advertisement.model in (None, "Evb019")
-        )
-        if self._attr_available:
-            self.async_update_from_advertisement(advertisement)
-        if self.hass is not None:
-            self.async_write_ha_state()
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._connection.add_authentication_listener(self._publish))
 
     async def async_press(self) -> None:
-        """Synchronize the valve clock."""
-
-        try:
-            await self._connection.async_sync_time()
-        except ValveCommandError as exc:
-            _LOGGER.warning(
-                "Unable to synchronize valve %s clock: %s",
-                self._connection.address,
-                exc,
-            )
-            raise HomeAssistantError(str(exc)) from exc
-
-
-ValveButton = ValveRegenerationButton | ValveRefreshButton | ValveSyncTimeButton
+        """Write the clock, propagating unavailable, lockout, and write errors."""
+        await self._maintenance.async_sync_clock(self._connection)
 
 
 async def async_setup_entry(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    hass: HomeAssistant, entry: ChandlerConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    """Set up action buttons for Chandler valves."""
-
-    entry_data = hass.data[DOMAIN][entry.entry_id]
-    discovery_manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]
-    connection_manager: ValveConnectionManager = entry_data[DATA_CONNECTION_MANAGER]
-    entities: dict[str, list[ValveButton]] = {}
-
-    def _ensure_entities(
-        advertisement: ValveAdvertisement,
-    ) -> tuple[
-        list[ValveButton] | None,
-        list[ValveButton],
-    ]:
-        existing = entities.get(advertisement.address)
-        if existing is not None:
-            return existing, []
-
-        connection = connection_manager.get_connection(advertisement.address)
-        if connection is None:
-            _LOGGER.debug(
-                "Delaying regeneration button creation for %s; connection not ready",
-                advertisement.address,
-            )
-            return None, []
-
-        created: list[ValveButton] = [
-            ValveRefreshButton(advertisement, connection),
-            ValveSyncTimeButton(advertisement, connection),
-            ValveRegenerationButton(
-                advertisement, connection, advance_current_cycle=False
-            ),
-            ValveRegenerationButton(
-                advertisement, connection, advance_current_cycle=True
-            ),
-        ]
-        entities[advertisement.address] = created
-        return created, list(created)
-
-    initial_entities: list[ValveButton] = []
-    for advertisement in discovery_manager.devices.values():
-        _, created = _ensure_entities(advertisement)
-        initial_entities.extend(created)
-    if initial_entities:
-        async_add_entities(initial_entities)
-
-    @callback
-    def _handle_discovery(
-        advertisement: ValveAdvertisement, change: BluetoothChange
-    ) -> None:
-        pair = entities.get(advertisement.address)
-        if pair is None and change not in BLUETOOTH_LOST_CHANGES:
-            pair, created = _ensure_entities(advertisement)
-            if created:
-                async_add_entities(created)
-        if pair is not None:
-            for entity in pair:
-                entity.async_handle_bluetooth_update(advertisement, change)
-
-    remove_listener = discovery_manager.async_add_listener(_handle_discovery)
-    entry.async_on_unload(remove_listener)
+    """Register supported operation buttons on each valve device."""
+    async_add_cycle_entities(
+        hass, entry, async_add_entities,
+        lambda advertisement, connection: [
+            ValveCycleButton(advertisement, connection, action) for action in CycleAction
+        ],
+    )
+    async_add_connection_entities(
+        hass, entry, async_add_entities,
+        lambda advertisement, connection: [ValveRefreshButton(advertisement, connection)],
+    )
+    maintenance: ValveMaintenance = entry.runtime_data.maintenance
+    async_add_connection_entities(
+        hass, entry, async_add_entities,
+        lambda advertisement, connection: [
+            ValveSyncTimeButton(advertisement, connection, maintenance)
+        ],
+    )

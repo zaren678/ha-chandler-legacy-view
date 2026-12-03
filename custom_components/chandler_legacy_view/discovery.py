@@ -2,30 +2,40 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from enum import Enum
 from typing import Any, Dict, Mapping
 
+from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
     BluetoothChange,
     BluetoothScanningMode,
     BluetoothServiceInfoBleak,
     async_register_callback,
+    async_track_unavailable,
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
 from .const import CSI_MANUFACTURER_ID, VALVE_MATCHERS, VALVE_NAME_PREFIXES
-from .device_registry import async_update_device_sw_version
+from .device_registry import async_update_device_sw_version, async_update_device_model
 from .entity import _is_clack_valve, format_firmware_version
-from .firmware import decode_firmware_version, firmware_model
 from .models import ValveAdvertisement
-from .valve_error import decode_evb019_valve_error
 
 _LOGGER = logging.getLogger(__name__)
 
-ValveListener = Callable[[ValveAdvertisement, BluetoothChange], None]
+
+class ValveDiscoveryChange(Enum):
+    """Availability updates from advertisements or an active data session."""
+
+    AVAILABLE = "available"
+    UNAVAILABLE = "unavailable"
+
+
+ValveListener = Callable[[ValveAdvertisement, ValveDiscoveryChange], None]
 
 
 def _merge_incomplete_advertisement(
@@ -103,15 +113,15 @@ def _map_valve_type(value: int | None, is_clack_valve: bool) -> str | None:
     return _STANDARD_VALVE_TYPE_MAP.get(value, "Unknown")
 
 
-BLUETOOTH_LOST_CHANGES: tuple[BluetoothChange, ...] = tuple(
-    getattr(BluetoothChange, change_name)
-    for change_name in ("LOST", "UNAVAILABLE", "DISCONNECTED")
-    if hasattr(BluetoothChange, change_name)
-)
+_EVB019_VALVE_ERROR_MAP: dict[int, int] = {
+    1: 2,
+    2: 3,
+    4: 4,
+    8: 5,
+    16: 6,
+    32: 7,
+}
 
-_BLUETOOTH_ADVERTISEMENT_CHANGE: BluetoothChange | None = getattr(
-    BluetoothChange, "ADVERTISEMENT", None
-)
 
 def _matches_valve_prefix(name: str | None) -> bool:
     """Return ``True`` if the Bluetooth local name matches known prefixes."""
@@ -125,36 +135,14 @@ def _matches_valve_prefix(name: str | None) -> bool:
     )
 
 
-def _flatten_manufacturer_data(value: Any) -> bytes | None:
-    """Collapse a manufacturer data value into a single ``bytes`` object."""
+def _decode_firmware_number(value: int) -> int:
+    """Decode Chandler's unusual firmware byte representation."""
 
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return bytes(value)
-
-    if isinstance(value, str):
-        return value.encode()
-
-    if isinstance(value, int):
-        if 0 <= value <= 255:
-            return bytes((value,))
-        return None
-
-    if isinstance(value, Mapping):
-        return _flatten_manufacturer_data(value.values())
-
-    if isinstance(value, Iterable):
-        flattened = bytearray()
-        for item in value:
-            part = _flatten_manufacturer_data(item)
-            if part is None:
-                return None
-            flattened.extend(part)
-        return bytes(flattened)
-
+    formatted = f"{value:02X}"
     try:
-        return bytes(value)
-    except (TypeError, ValueError):
-        return None
+        return int(formatted)
+    except ValueError:
+        return value & 0xFF
 
 
 @dataclass(slots=True)
@@ -168,7 +156,7 @@ class _ManufacturerClassification:
     model: str | None = None
     is_twin_valve: bool = False
     is_400_series: bool = False
-    has_connection_counter: bool = False
+    has_connection_counter: bool | None = None
     valve_data_parsed: bool = False
     manufacturer_data_complete: bool = True
     valve_status: int | None = None
@@ -186,31 +174,7 @@ class _ManufacturerClassification:
     bootloader_version: int | None = None
     radio_protocol_version: int | None = None
     ignore_advertisement: bool = False
-    authentication_required: bool = False
-
-
-def _has_manufacturer_data_values(value: Any) -> bool:
-    """Return ``True`` if the manufacturer data value contains at least one item."""
-
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return len(value) > 0
-
-    if isinstance(value, str):
-        return len(value) > 0
-
-    if isinstance(value, int):
-        return True
-
-    if isinstance(value, Mapping):
-        return any(_has_manufacturer_data_values(item) for item in value.values())
-
-    if isinstance(value, Iterable):
-        for item in value:
-            if _has_manufacturer_data_values(item):
-                return True
-        return False
-
-    return value is not None
+    authentication_required: bool | None = None
 
 
 def _extract_raw_manufacturer_segments(
@@ -253,7 +217,7 @@ def _extract_raw_manufacturer_segments(
                 segment_length,
                 total_length,
             )
-            break
+            return []
 
         ad_type = data[index]
         index += 1
@@ -317,10 +281,21 @@ def _combine_manufacturer_segments(segments: list[bytes]) -> bytes | None:
 def _get_full_manufacturer_payload(
     raw_payload: Any, raw_advertisement: bytes | bytearray | memoryview | None
 ) -> bytes | None:
-    """Return the complete Chandler manufacturer payload."""
+    """Normalize one observation without mixing raw and cached manufacturer data."""
 
-    segments = _extract_raw_manufacturer_segments(raw_advertisement)
-    return _combine_manufacturer_segments(segments)
+    if raw_advertisement is not None:
+        if not isinstance(raw_advertisement, (bytes, bytearray, memoryview)):
+            return None
+        # Home Assistant can retain older manufacturer records. If raw data is
+        # available, only segments from this advertisement describe this update.
+        segments = _extract_raw_manufacturer_segments(raw_advertisement)
+        return _combine_manufacturer_segments(segments)
+
+    if not isinstance(raw_payload, (bytes, bytearray, memoryview)) or not raw_payload:
+        return None
+    # BluetoothServiceInfoBleak keys structured data by company identifier and
+    # excludes that identifier from the corresponding bytes.
+    return CSI_MANUFACTURER_ID.to_bytes(2, "little") + bytes(raw_payload)
 
 
 def _classify_manufacturer_data(
@@ -330,14 +305,6 @@ def _classify_manufacturer_data(
     """Identify Chandler valves and extract firmware details from manufacturer data."""
 
     raw_payload = manufacturer_data.get(CSI_MANUFACTURER_ID)
-    if raw_payload is None or not _has_manufacturer_data_values(raw_payload):
-        _LOGGER.debug(
-            "Manufacturer data for Chandler valve (id %s) was missing or empty: %s",
-            CSI_MANUFACTURER_ID,
-            raw_payload,
-        )
-        return _ManufacturerClassification(True, manufacturer_data_complete=False)
-
     payload = _get_full_manufacturer_payload(raw_payload, raw_advertisement)
     if payload is None:
         _LOGGER.debug(
@@ -354,20 +321,50 @@ def _classify_manufacturer_data(
             CSI_MANUFACTURER_ID,
             payload,
         )
-        return _ManufacturerClassification(True)
+        return _ManufacturerClassification(True, manufacturer_data_complete=False)
 
-    if len(payload) < 4:
+    # Short status/counter packets do not contain firmware. In particular their
+    # final zero bytes must never be interpreted as a complete C0.00 record.
+    # These lengths include the two-byte company identifier.
+    if len(payload) not in (10, 11, 12, 14):
         _LOGGER.debug(
-            "Manufacturer data for Chandler valve (id %s) was too short to parse firmware: %s",
+            "Partial or unsupported Chandler manufacturer layout (id %s, length %s): %s",
             CSI_MANUFACTURER_ID,
-            payload,
+            len(payload),
+            payload.hex(),
         )
-        return _ManufacturerClassification(True)
+        return _ManufacturerClassification(True, manufacturer_data_complete=False)
 
-    firmware_major, firmware_minor, firmware_version = decode_firmware_version(
-        payload[-2], payload[-1]
-    )
-    model = firmware_model(firmware_version)
+    firmware_major_raw = payload[-2]
+    firmware_minor_raw = payload[-1]
+
+    firmware_major = _decode_firmware_number(firmware_major_raw)
+    firmware_minor_converted = _decode_firmware_number(firmware_minor_raw)
+    firmware_minor = 99 if firmware_minor_converted >= 250 else firmware_minor_converted
+    firmware_version = firmware_major * 100 + firmware_minor
+    is_twin_valve = 100 <= firmware_version <= 199
+    has_connection_counter = is_twin_valve or firmware_version >= 412
+    if firmware_version >= 600:
+        model = "Evb034"
+        valid_layout = len(payload) == 10
+    elif has_connection_counter:
+        model = "Evb019"
+        valid_layout = len(payload) == 14 and (
+            not is_twin_valve or payload[7] == 100
+        )
+    else:
+        model = "Evb019"
+        # The legacy layout carries bootloader, series, valve type, and the
+        # final firmware pair; its longer variant also carries radio version.
+        valid_layout = len(payload) in (11, 12)
+
+    if firmware_version == 0 or not valid_layout:
+        _LOGGER.debug(
+            "Unsupported Chandler manufacturer layout (length %s); firmware and capabilities remain unknown: %s",
+            len(payload),
+            payload.hex(),
+        )
+        return _ManufacturerClassification(True, manufacturer_data_complete=False)
 
     classification = _ManufacturerClassification(
         True,
@@ -377,21 +374,15 @@ def _classify_manufacturer_data(
         model,
     )
 
-    classification.is_twin_valve = 100 <= firmware_version <= 199
+    classification.is_twin_valve = is_twin_valve
     classification.is_400_series = 400 <= firmware_version <= 499
 
-    classification.has_connection_counter = classification.is_twin_valve or (
-        classification.firmware_version is not None
-        and classification.firmware_version >= 412
-    )
+    classification.has_connection_counter = has_connection_counter
 
     if classification.model == "Evb034":
         _parse_evb034_payload(payload, classification)
     else:
         _parse_evb019_payload(payload, classification)
-
-    if not classification.manufacturer_data_complete:
-        return _ManufacturerClassification(True, manufacturer_data_complete=False)
 
     return classification
 
@@ -470,8 +461,10 @@ def _parse_evb019_payload(
     valve_status = payload[2]
     _apply_valve_status(classification, valve_status)
     raw_valve_error = payload[3]
+    classification.valve_error = _EVB019_VALVE_ERROR_MAP.get(raw_valve_error, 0)
+    # The app shows unknown nonzero bit patterns as No Error; keep the raw
+    # byte so the problem sensor can fail safe instead.
     classification.valve_error_raw = raw_valve_error
-    classification.valve_error = decode_evb019_valve_error(raw_valve_error)
     classification.valve_time_hours = payload[4]
     classification.valve_time_minutes = payload[5]
 
@@ -502,17 +495,31 @@ def _parse_evb019_payload(
 class ValveDiscoveryManager:
     """Track Bluetooth advertisements originating from known valves."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, config_entry_id: str) -> None:
         """Initialize the manager."""
 
         self._hass = hass
+        self._config_entry_id = config_entry_id
         self._callbacks: list[CALLBACK_TYPE] = []
+        self._unavailable_callbacks: dict[str, CALLBACK_TYPE] = {}
+        self._packet_callbacks: dict[str, CALLBACK_TYPE] = {}
+        self._pending_packets: dict[tuple[str, int], asyncio.Handle] = {}
+        self._packet_sequences: dict[str, int] = {}
+        self._processed_packet_sequences: dict[str, int] = {}
+        self._last_packet_info: dict[str, BluetoothServiceInfoBleak] = {}
         self._listeners: list[ValveListener] = []
+        # Keep metadata through absence so partial advertisements can recover it.
         self._devices: Dict[str, ValveAdvertisement] = {}
-        self._known_addresses: set[str] = set()
+        self._unavailable_addresses: set[str] = set()
+        self._connected_addresses: set[str] = set()
+        self._unloaded = False
 
     async def async_setup(self) -> None:
-        """Start listening for Bluetooth advertisements."""
+        """Subscribe to discovery and history replay on the HA event loop.
+
+        Known valves also receive raw per-address updates when HA exposes that
+        API. Discovery and unavailable callbacks remain active on every version.
+        """
 
         _LOGGER.debug("Setting up Bluetooth discovery for Chandler valves")
         for matcher in VALVE_MATCHERS:
@@ -526,24 +533,119 @@ class ValveDiscoveryManager:
             )
 
     async def async_unload(self) -> None:
-        """Cancel Bluetooth callbacks and clear tracked devices."""
+        """Cancel subscriptions and queued packet work, then clear tracked devices.
+
+        Run on the HA event loop; repeated calls are safe. This manager must
+        not be reused for discovery after unloading.
+        """
 
         _LOGGER.debug("Unloading Bluetooth discovery for Chandler valves")
+        self._unloaded = True
         while self._callbacks:
             remove = self._callbacks.pop()
             remove()
+        while self._unavailable_callbacks:
+            _, remove = self._unavailable_callbacks.popitem()
+            remove()
+        while self._packet_callbacks:
+            _, remove = self._packet_callbacks.popitem()
+            remove()
+        for handle in self._pending_packets.values():
+            handle.cancel()
+        self._pending_packets.clear()
+        self._packet_sequences.clear()
+        self._processed_packet_sequences.clear()
+        self._last_packet_info.clear()
         self._listeners.clear()
         self._devices.clear()
-        self._known_addresses.clear()
+        self._unavailable_addresses.clear()
+        self._connected_addresses.clear()
 
     @property
     def devices(self) -> Dict[str, ValveAdvertisement]:
-        """Return a snapshot of the tracked devices."""
+        """Return a new mapping of effectively available addresses to shared records.
 
-        return dict(self._devices)
+        Availability combines connectable scanner presence with live sessions.
+        Advertisement objects are not copied; retained metadata for unavailable
+        valves is excluded from this mapping.
+        """
+
+        return {
+            address: advertisement
+            for address, advertisement in self._devices.items()
+            if self._is_available(address)
+        }
+
+    def _is_available(self, address: str) -> bool:
+        """Combine scanner reachability with the active data session."""
+
+        return address in self._devices and (
+            address not in self._unavailable_addresses
+            or address in self._connected_addresses
+        )
+
+    def async_set_connection_state(self, address: str, connected: bool) -> None:
+        """Set an active session's presence and notify on availability transitions.
+
+        Use on the HA event loop. Unknown addresses and unloaded managers are
+        ignored. A session can keep presence available after adverts expire;
+        this does not establish freshness of individual readings.
+        """
+
+        if self._unloaded or address not in self._devices:
+            return
+
+        was_available = self._is_available(address)
+        if connected:
+            self._connected_addresses.add(address)
+        else:
+            self._connected_addresses.discard(address)
+
+        available = self._is_available(address)
+        if available != was_available:
+            self._notify_listeners(
+                self._devices[address],
+                ValveDiscoveryChange.AVAILABLE
+                if available
+                else ValveDiscoveryChange.UNAVAILABLE,
+            )
+
+    def _async_handle_unavailable(self, service_info: BluetoothServiceInfoBleak) -> None:
+        """Handle loss across all connectable Bluetooth controllers."""
+
+        address = service_info.address
+        if self._unloaded or address not in self._devices:
+            return
+
+        was_available = self._is_available(address)
+        self._unavailable_addresses.add(address)
+        if was_available and not self._is_available(address):
+            self._notify_listeners(
+                self._devices[address], ValveDiscoveryChange.UNAVAILABLE
+            )
+
+    def _notify_listeners(
+        self, advertisement: ValveAdvertisement, change: ValveDiscoveryChange
+    ) -> None:
+        """Publish the latest metadata and effective availability."""
+
+        for listener in list(self._listeners):
+            try:
+                listener(advertisement, change)
+            except Exception:
+                _LOGGER.exception(
+                    "Error publishing valve %s availability change %s",
+                    advertisement.address,
+                    change.value,
+                )
 
     def async_add_listener(self, listener: ValveListener) -> CALLBACK_TYPE:
-        """Register a listener that is notified when a valve advertisement is seen."""
+        """Subscribe listener(advertisement, change), returning an idempotent remover.
+
+        No initial state is replayed; use devices for the current snapshot.
+        Callbacks run synchronously on the HA event loop with shared records.
+        Listener exceptions are logged without preventing other listeners.
+        """
 
         self._listeners.append(listener)
 
@@ -553,21 +655,109 @@ class ValveDiscoveryManager:
 
         return _remove_listener
 
+    def async_set_device_metadata(self, advertisement: ValveAdvertisement) -> None:
+        """Replace a known valve's record and update its registry metadata.
+
+        The caller supplies validated identification metadata. Ignore unknown
+        addresses or unloaded managers; notify listeners only while effectively
+        available. Run synchronously on the HA event loop.
+        """
+        address = advertisement.address
+        if self._unloaded or address not in self._devices:
+            return
+        self._devices[address] = advertisement
+        if advertisement.model is not None:
+            async_update_device_model(
+                self._hass, self._config_entry_id, address, advertisement.model
+            )
+        async_update_device_sw_version(
+            self._hass, self._config_entry_id, address, format_firmware_version(advertisement)
+        )
+        if self._is_available(address):
+            self._notify_listeners(advertisement, ValveDiscoveryChange.AVAILABLE)
+
     def _async_handle_bluetooth_event(
         self, service_info: BluetoothServiceInfoBleak, change: BluetoothChange
     ) -> None:
         """Handle an incoming Bluetooth advertisement from Home Assistant."""
 
-        if change in BLUETOOTH_LOST_CHANGES:
-            advertisement = self._devices.pop(service_info.address, None)
-            if advertisement is None:
-                _LOGGER.debug(
-                    "Ignoring lost event for %s; device was not tracked as a valve",
-                    service_info.address,
-                )
-                return
-            _LOGGER.debug("Valve %s lost", service_info.address)
-        elif change is _BLUETOOTH_ADVERTISEMENT_CHANGE:
+        if self._unloaded:
+            return
+
+        if change is not BluetoothChange.ADVERTISEMENT:
+            _LOGGER.debug(
+                "Ignoring Bluetooth change %s for %s", change, service_info.address
+            )
+            return
+
+        # A normal callback supersedes queued packets already received for this
+        # address, including the same report delivered through both APIs.
+        self._processed_packet_sequences[service_info.address] = (
+            self._packet_sequences.get(service_info.address, 0)
+        )
+        self._async_process_advertisement(service_info)
+
+    def _async_queue_packet(self, service_info: BluetoothServiceInfoBleak) -> None:
+        """Queue raw updates for a discovered valve on the HA event loop.
+
+        Per-packet callbacks precede HA's history and source selection. Defer
+        consumption until that bookkeeping finishes. Normal discovery still
+        owns name matching, history replay, and updates without raw bytes.
+        """
+        address = service_info.address
+        if (
+            self._unloaded
+            or address not in self._devices
+            or not service_info.connectable
+            or service_info.raw is None
+        ):
+            return
+        sequence = self._packet_sequences.get(address, 0) + 1
+        self._packet_sequences[address] = sequence
+        self._pending_packets[address, sequence] = self._hass.loop.call_soon(
+            self._async_process_packet, service_info, sequence
+        )
+
+    def _async_process_packet(
+        self, service_info: BluetoothServiceInfoBleak, sequence: int
+    ) -> None:
+        """Consume a queued raw report from HA's selected connectable source.
+
+        A later normal update supersedes earlier queued reports. Do not revive
+        unavailable devices from rejected sources or repeat unchanged packets.
+        """
+        address = service_info.address
+        self._pending_packets.pop((address, sequence), None)
+        if (
+            self._unloaded
+            or sequence <= self._processed_packet_sequences.get(address, 0)
+        ):
+            return
+        self._processed_packet_sequences[address] = sequence
+        preferred = bluetooth.async_last_service_info(
+            self._hass, address, connectable=True
+        )
+        if preferred is None or preferred.source != service_info.source:
+            return
+        # The strongest overall source can be non-connectable. Its presence
+        # must not prevent recovery through HA's preferred connectable source.
+        previous = self._last_packet_info.get(address)
+        # Even an identical report must restore scanner reachability when an
+        # active data session was the only reason the valve stayed available.
+        if (
+            previous is not None
+            and previous.source == service_info.source
+            and previous.raw == service_info.raw
+            and previous.name == service_info.name
+            and address not in self._unavailable_addresses
+        ):
+            return
+        self._async_process_advertisement(service_info)
+
+    def _async_process_advertisement(self, service_info: BluetoothServiceInfoBleak) -> None:
+        """Publish one accepted discovery or raw update, preserving partial metadata."""
+
+        if not self._unloaded:
             if not _matches_valve_prefix(service_info.name):
                 _LOGGER.debug(
                     "Ignoring Bluetooth advertisement from %s with name %r",
@@ -577,6 +767,8 @@ class ValveDiscoveryManager:
                 return
 
             raw_advertisement = getattr(service_info, "raw", None)
+            # Keep an invalid-present value distinct from an absent raw record:
+            # conversion failure must not enable fallback to cached metadata.
             raw_for_classification = raw_advertisement
             if raw_advertisement is None:
                 _LOGGER.debug(
@@ -630,21 +822,6 @@ class ValveDiscoveryManager:
                 )
                 return
 
-            if (
-                (
-                    classification.firmware_version is not None
-                    and classification.firmware_version >= 412
-                )
-                or classification.is_twin_valve
-            ) and not classification.valve_data_parsed:
-                _LOGGER.debug(
-                    "Bluetooth advertisement from %s had incomplete manufacturer data for firmware %s",
-                    service_info.address,
-                    classification.firmware_version
-                    if classification.firmware_version is not None
-                    else "unknown",
-                )
-
             is_clack_valve = _is_clack_valve(service_info.name)
             classification.valve_type = _map_valve_type(
                 classification.valve_type_full, is_clack_valve
@@ -682,6 +859,21 @@ class ValveDiscoveryManager:
                 radio_protocol_version=classification.radio_protocol_version,
             )
             previous_advertisement = self._devices.get(service_info.address)
+            if previous_advertisement is not None and previous_advertisement.is_clack_valve is not None:
+                # C6.x advertisement layouts do not carry the packet's dlic/dli
+                # identity. A complete broadcast can fill a missing type code.
+                is_clack_valve = previous_advertisement.is_clack_valve
+                valve_type_full = previous_advertisement.valve_type_full
+                if valve_type_full is None:
+                    valve_type_full = advertisement.valve_type_full
+                advertisement = replace(
+                    advertisement,
+                    is_clack_valve=is_clack_valve,
+                    clack_firmware_version=previous_advertisement.clack_firmware_version,
+                    is_twin_valve=previous_advertisement.is_twin_valve,
+                    valve_type=_map_valve_type(valve_type_full, is_clack_valve),
+                    valve_type_full=valve_type_full,
+                )
             if (
                 previous_advertisement is not None
                 and not advertisement.manufacturer_data_complete
@@ -689,39 +881,44 @@ class ValveDiscoveryManager:
                 advertisement = _merge_incomplete_advertisement(
                     previous_advertisement, advertisement
                 )
-            if advertisement.address not in self._known_addresses:
-                _LOGGER.info(
-                    "Discovered Chandler valve address=%s name=%r model=%s firmware=%s",
-                    advertisement.address,
-                    advertisement.name,
-                    advertisement.model,
-                    format_firmware_version(advertisement) or "unknown",
-                )
-                self._known_addresses.add(advertisement.address)
             async_update_device_sw_version(
                 self._hass,
+                self._config_entry_id,
                 advertisement.address,
                 format_firmware_version(advertisement),
             )
             self._devices[service_info.address] = advertisement
-            if classification.firmware_version is not None:
-                _LOGGER.debug(
-                    "Valve %s seen (RSSI=%s, firmware=%s)",
-                    service_info.address,
-                    service_info.rssi,
-                    classification.firmware_version,
+            self._unavailable_addresses.discard(service_info.address)
+            if service_info.address not in self._unavailable_callbacks:
+                self._unavailable_callbacks[service_info.address] = (
+                    async_track_unavailable(
+                        self._hass,
+                        self._async_handle_unavailable,
+                        service_info.address,
+                        connectable=True,
+                    )
                 )
-            else:
-                _LOGGER.debug(
-                    "Valve %s seen (RSSI=%s)",
-                    service_info.address,
-                    service_info.rssi,
-                )
-        else:
             _LOGGER.debug(
-                "Ignoring Bluetooth change %s for %s", change, service_info.address
+                "Valve %s seen (RSSI=%s, effective firmware=%s, manufacturer data=%s)",
+                service_info.address,
+                service_info.rssi,
+                advertisement.firmware_version
+                if advertisement.firmware_version is not None else "unknown",
+                "complete" if classification.manufacturer_data_complete else "partial",
             )
+        else:
             return
 
-        for listener in list(self._listeners):
-            listener(advertisement, change)
+        self._last_packet_info[service_info.address] = service_info
+        if service_info.address not in self._packet_callbacks:
+            # HA 2026.8 has only change-driven callbacks. Keep discovery and
+            # availability on that API on every version; add raw updates when
+            # the public per-address API is present (HA 2026.10 onward).
+            register_packet = getattr(
+                bluetooth, "async_register_advertisement_callback", None
+            )
+            if register_packet is not None:
+                self._packet_callbacks[service_info.address] = register_packet(
+                    self._hass, self._async_queue_packet, service_info.address
+                )
+        self._notify_listeners(advertisement, ValveDiscoveryChange.AVAILABLE)

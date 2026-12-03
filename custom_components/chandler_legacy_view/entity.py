@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from homeassistant.helpers.entity import DeviceInfo, Entity
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
+from homeassistant.helpers.entity import Entity
 
 from .const import (
     DEFAULT_FRIENDLY_NAME,
     DEFAULT_MANUFACTURER,
-    DISCOVERY_VIA_DEVICE_ID,
     DOMAIN,
     FRIENDLY_NAME_OVERRIDES,
 )
@@ -30,6 +30,19 @@ _LOW_SALT_CAPABLE_NAMES = {
     "CL_06",
     "CL_08",
 }
+_VALVE_ERROR_TIMEOUT_CODE = 7
+
+_VALVE_ERROR_DISPLAY: dict[int, str] = {
+    0: "No Error",
+    2: "Lost home, but looking for home",
+    3: "Not seeing slots, normal motor current",
+    4: "Lost home, can't find it after looking",
+    5: "Not seeing slots, high motor current",
+    6: "Not seeing slots, no motor current",
+    192: "Regen aborted, can't start a regen while on battery",
+    193: "Power debounced, if this happens frequently, check power supply",
+}
+
 _VALVE_TYPE_DISPLAY: dict[int, str] = {
     0: "Unknown",
     254: "Commercial test valve",
@@ -97,6 +110,13 @@ def _is_clack_valve(advertised_name: str | None) -> bool:
     return advertised_name.strip().casefold().startswith(_CLACK_NAME_PREFIX)
 
 
+def advertisement_is_clack_valve(advertisement: ValveAdvertisement) -> bool:
+    """Prefer confirmed packet identity to the discovery name heuristic."""
+    if advertisement.is_clack_valve is not None:
+        return advertisement.is_clack_valve
+    return _is_clack_valve(advertisement.name)
+
+
 def _can_report_low_salt(advertised_name: str | None) -> bool:
     """Return ``True`` if the valve can report a low salt condition."""
 
@@ -108,6 +128,37 @@ def _can_report_low_salt(advertised_name: str | None) -> bool:
         return False
 
     return normalized_name in _LOW_SALT_CAPABLE_NAMES
+
+
+def _valve_error_display(
+    error_code: int | None, is_clack_valve: bool, raw_code: int | None = None
+) -> str | None:
+    """Return the display string for a valve error enumeration value.
+
+    A nonzero raw byte that the app decodes as No Error is reported as an
+    unknown error instead, so automations do not miss it.
+    """
+
+    if raw_code not in (None, 0) and error_code in (None, 0):
+        return f"Unknown valve error (raw code {raw_code})"
+    if error_code is None:
+        return None
+    if error_code == _VALVE_ERROR_TIMEOUT_CODE:
+        return "Drive 1 motor timeout error" if is_clack_valve else "TWEDO motor timeout error"
+    display = _VALVE_ERROR_DISPLAY.get(error_code)
+    if display is None and error_code != 0:
+        return f"Unknown valve error (code {error_code})"
+    return display
+
+
+def valve_error_active(error_code: int | None, raw_code: int | None) -> bool | None:
+    """Return whether the decoded or raw advertisement value reports an error."""
+
+    if raw_code is not None:
+        return raw_code != 0
+    if error_code is None:
+        return None
+    return error_code != 0
 
 
 def _valve_type_display(valve_type: int | None) -> str | None:
@@ -186,12 +237,16 @@ def format_firmware_version(advertisement: ValveAdvertisement) -> str | None:
         return None
 
     return _convert_version_number_to_string(
-        firmware_version, _is_clack_valve(advertisement.name)
+        firmware_version, advertisement_is_clack_valve(advertisement)
     )
 
 
 class ChandlerValveEntity(Entity):
-    """Base entity shared by Chandler Legacy valve platforms."""
+    """Base entity shared by Chandler Legacy valve platforms.
+
+    Subclasses supply the entity label. Home Assistant takes the device name
+    separately from ``device_info``.
+    """
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -200,30 +255,32 @@ class ChandlerValveEntity(Entity):
         """Initialize the entity."""
 
         self._advertisement = advertisement
+        self._via_device_id: str | None = None
         self._attr_unique_id = advertisement.address
-        self._attr_name = self._compute_name(advertisement)
 
     @property
     def device_info(self) -> DeviceInfo:
         """Return metadata for the device registry."""
 
-        return DeviceInfo(
+        info = DeviceInfo(
             identifiers={(DOMAIN, self._advertisement.address)},
-            name=self._compute_name(self._advertisement),
+            connections={(CONNECTION_BLUETOOTH, self._advertisement.address)},
+            name=friendly_name_from_advertised_name(self._advertisement.name),
             manufacturer=DEFAULT_MANUFACTURER,
             model=self._advertisement.model,
-            via_device=(DOMAIN, DISCOVERY_VIA_DEVICE_ID),
             sw_version=format_firmware_version(self._advertisement),
         )
+        if self._via_device_id is not None:
+            info["via_device_id"] = self._via_device_id
+        return info
+
+    def async_set_via_device_id(self, device_id: str) -> None:
+        """Set the registered parent device before adding the entity to HA."""
+
+        self._via_device_id = device_id
 
     def async_update_from_advertisement(self, advertisement: ValveAdvertisement) -> None:
         """Store the most recent advertisement seen for this valve."""
 
         self._advertisement = advertisement
-        self._attr_name = self._compute_name(advertisement)
-
-    def _compute_name(self, advertisement: ValveAdvertisement) -> str:
-        """Generate a user-friendly name for the valve entity."""
-
-        return friendly_name_from_advertised_name(advertisement.name)
 

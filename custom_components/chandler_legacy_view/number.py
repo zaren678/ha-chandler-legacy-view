@@ -4,98 +4,96 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.components.bluetooth import BluetoothChange
 from homeassistant.components.number import NumberEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTime
+from homeassistant.const import EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
-    DATA_CONNECTION_MANAGER,
-    DATA_DISCOVERY_MANAGER,
-    DOMAIN,
     MAX_PERSISTENT_POLL_INTERVAL_SECONDS,
     MIN_PERSISTENT_POLL_INTERVAL_SECONDS,
 )
 from .connection import ValveConnection, ValveConnectionManager
-from .discovery import BLUETOOTH_LOST_CHANGES, ValveDiscoveryManager
+from .discovery import ValveDiscoveryChange, ValveDiscoveryManager
 from .entity import ChandlerValveEntity
 from .models import ValveAdvertisement
+from .runtime import ChandlerConfigEntry
+
+# Each valve connection already serializes its own Bluetooth commands. A
+# platform-wide limit would make a slow command on one valve delay commands
+# to the others.
+PARALLEL_UPDATES = 0
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class ValvePersistentPollIntervalNumber(ChandlerValveEntity, NumberEntity):
-    """Configure the polling interval used while a persistent connection is active."""
+    """Save a valve's persistent interval in seconds, including while offline.
+
+    Every valid write creates an explicit override, even when equal to the
+    inherited default; it does not request an immediate Bluetooth read.
+    """
 
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_name = "Persistent poll interval"
     _attr_native_unit_of_measurement = UnitOfTime.SECONDS
     _attr_native_min_value = MIN_PERSISTENT_POLL_INTERVAL_SECONDS
     _attr_native_max_value = MAX_PERSISTENT_POLL_INTERVAL_SECONDS
     _attr_native_step = 1.0
 
     def __init__(
-        self,
-        advertisement: ValveAdvertisement,
-        connection: ValveConnection,
-        connection_manager: ValveConnectionManager,
+        self, advertisement: ValveAdvertisement, connection: ValveConnection
     ) -> None:
         super().__init__(advertisement)
         self._connection = connection
-        self._connection_manager = connection_manager
         self._attr_unique_id = f"{advertisement.address}_persistent_poll_interval"
-        self._attr_name = f"{self._attr_name} Persistent Poll Interval"
         self._attr_available = True
         self._attr_native_value = connection.persistent_poll_interval
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._connection.add_preference_listener(self._handle_preferences))
+        self._handle_preferences()
+
+    @callback
+    def _handle_preferences(self) -> None:
+        self._attr_native_value = self._connection.persistent_poll_interval
+        self.async_write_ha_state()
+
     @callback
     def async_handle_bluetooth_update(
-        self, advertisement: ValveAdvertisement, change: BluetoothChange
+        self, advertisement: ValveAdvertisement, change: ValveDiscoveryChange
     ) -> None:
         """Handle Bluetooth discovery updates for the valve."""
 
-        if change in BLUETOOTH_LOST_CHANGES:
-            self._attr_available = False
-        else:
+        if change is not ValveDiscoveryChange.UNAVAILABLE:
             self.async_update_from_advertisement(advertisement)
-            self._attr_available = True
+        # This is local configuration and requires no radio exchange.
+        self._attr_available = True
 
         self._attr_native_value = self._connection.persistent_poll_interval
         if self.hass is not None:
             self.async_write_ha_state()
 
-    def async_update_from_advertisement(
-        self, advertisement: ValveAdvertisement
-    ) -> None:
-        """Store the latest advertisement details for the valve."""
-
-        super().async_update_from_advertisement(advertisement)
-        self._attr_name = f"{self._attr_name} Persistent Poll Interval"
-
     async def async_set_native_value(self, value: float) -> None:
         """Update the configured persistent polling interval."""
 
-        self._attr_native_value = (
-            await self._connection_manager.async_set_persistent_poll_interval(
-                self._connection.address, value
-            )
-        )
+        await self._connection.async_set_persistent_poll_interval(value)
+        self._attr_native_value = self._connection.persistent_poll_interval
         if self.hass is not None:
             self.async_write_ha_state()
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: ChandlerConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up persistent poll interval numbers for Chandler valves."""
 
-    entry_data = hass.data[DOMAIN][entry.entry_id]
-    discovery_manager: ValveDiscoveryManager = entry_data[DATA_DISCOVERY_MANAGER]
-    connection_manager: ValveConnectionManager = entry_data[DATA_CONNECTION_MANAGER]
+    entry_data = entry.runtime_data
+    discovery_manager: ValveDiscoveryManager = entry_data.discovery_manager
+    connection_manager: ValveConnectionManager = entry_data.connection_manager
 
     entities: dict[str, ValvePersistentPollIntervalNumber] = {}
 
@@ -114,9 +112,8 @@ async def async_setup_entry(
                 )
                 return None, new_entities
 
-            entity = ValvePersistentPollIntervalNumber(
-                advertisement, connection, connection_manager
-            )
+            entity = ValvePersistentPollIntervalNumber(advertisement, connection)
+            entity.async_set_via_device_id(entry_data.discovery_device_id)
             entities[advertisement.address] = entity
             new_entities.append(entity)
 
@@ -132,9 +129,9 @@ async def async_setup_entry(
 
     @callback
     def _handle_discovery(
-        advertisement: ValveAdvertisement, change: BluetoothChange
+        advertisement: ValveAdvertisement, change: ValveDiscoveryChange
     ) -> None:
-        if change in BLUETOOTH_LOST_CHANGES:
+        if change is ValveDiscoveryChange.UNAVAILABLE:
             entity = entities.get(advertisement.address)
             if entity is not None:
                 entity.async_handle_bluetooth_update(advertisement, change)

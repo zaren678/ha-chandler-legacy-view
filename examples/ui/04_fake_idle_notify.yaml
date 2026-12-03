@@ -6,12 +6,12 @@ id: treatment_valve_fake_idle_notify
 trigger:
   - platform: template
     value_template: >
-      {{ is_state('sensor.mechanical_room_treatment_valve_treatment_valve_backwash_state','Idle')
-         and (now() - states.sensor.mechanical_room_treatment_valve_treatment_valve_backwash_state.last_changed).total_seconds() < 7200
+      {{ is_state('sensor.mechanical_room_treatment_valve_current_cycle','service')
+         and (now() - states.sensor.mechanical_room_treatment_valve_current_cycle.last_changed).total_seconds() < 7200
          and states('sensor.treatment_valve_treatment_valve_present_flow')|float(0) > 0.08 }}
     for: "00:10:00"
 action:
   - service: persistent_notification.create
     data:
       title: "Treatment Valve: possible fake Idle — water still flowing"
-      message: "Backwash State Idle but present_flow {{ states('sensor.treatment_valve_treatment_valve_present_flow') }} GPM for 10m within 2h of regen. State={{ states('sensor.mechanical_room_treatment_valve_treatment_valve_backwash_state') }} remaining={{ states('sensor.mechanical_room_treatment_valve_treatment_valve_backwash_remaining') }}. Check drain outside."
+      message: "Current cycle is service but present_flow {{ states('sensor.treatment_valve_treatment_valve_present_flow') }} GPM for 10m within 2h of regen. State={{ states('sensor.mechanical_room_treatment_valve_current_cycle') }} remaining={{ states('sensor.mechanical_room_treatment_valve_cycle_time_remaining') }}. Check drain outside."
