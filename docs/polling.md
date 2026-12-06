@@ -20,6 +20,17 @@ configuration control, including while the valve is unreachable. Writing it
 always saves a valve override. Persistent interval edits apply to the current
 session without restarting it. Evb019 waits this interval between reading
 exchanges; response time adds to the elapsed time between updates.
+
+> [!WARNING]
+> An Evb019 C4.40 aeration filter has been observed closing an idle
+> connection about five seconds after its last request. On such a valve, set
+> the persistent interval to 3 seconds or less. The interval starts after each
+> reading finishes, and subscribing and reading add about a second, so a
+> 4-second setting sends requests about every 5 seconds and drops the
+> connection intermittently. Each drop waits out the 30-second reconnect
+> cooldown, leaving a 35–40 second gap in readings. Other Evb019 firmware may
+> differ.
+
 Evb034 notifications are acknowledged promptly even when publication uses a
 longer interval. For Evb034, the persistent interval controls Home Assistant
 publication cadence, not the valve's own reporting interval.
